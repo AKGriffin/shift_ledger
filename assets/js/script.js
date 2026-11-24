@@ -2165,16 +2165,19 @@ function promptToResumeShiftDraft() {
         return;
     }
 
-    const dialog = document.getElementById("shift-draft-dialog");
-    const resumeButton = document.getElementById("resume-shift-draft");
-    const message = document.getElementById("shift-draft-message");
-    resumeButton.disabled = saved.corrupt;
-    message.textContent = saved.corrupt
-        ? "This saved draft can't be resumed, but you can discard it or leave it for later."
-        : "A saved draft is stored separately from your shifts and is not included in history or totals.";
-    shiftDraftPromptOpen = true;
-    dialog.showModal();
-    (saved.corrupt ? document.getElementById("discard-shift-draft") : resumeButton).focus();
+    if (saved.corrupt) {
+        const dialog = document.getElementById("shift-draft-dialog");
+        const discardButton = document.getElementById("discard-shift-draft");
+        const message = document.getElementById("shift-draft-message");
+        message.textContent = "This saved draft can't be resumed, but you can discard it or leave it for later.";
+        const resumeButton = document.getElementById("resume-shift-draft");
+        resumeButton.disabled = true;
+        shiftDraftPromptOpen = true;
+        dialog.showModal();
+        discardButton.focus();
+    } else {
+        restoreShiftDraft(saved);
+    }
 }
 
 function restoreShiftDraft(draft) {

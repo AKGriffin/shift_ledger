@@ -1663,6 +1663,7 @@ form {
     flex: 1 0 auto;
     flex-direction: column;
     gap: 16px;
+    padding-bottom: 32px;
 }
 
 .shift-form:not(.is-guided) #shift-entry-fields,
@@ -1953,6 +1954,10 @@ legend {
 .currency-input input {
     width: 100%;
     padding-left: 26px;
+}
+
+.field .currency-input input {
+    padding-left: 32px;
 }
 
 [data-report-scope] label {
