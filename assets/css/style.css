@@ -1666,6 +1666,42 @@ form {
     padding-bottom: 32px;
 }
 
+#add-report-dialog {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: 24px 32px calc(48px + env(safe-area-inset-bottom));
+}
+
+#add-report-form {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    max-width: 680px;
+    margin: 0 auto;
+}
+
+#add-report-dialog-steps {
+    margin-top: auto;
+}
+
+#add-report-dialog .add-report-step > legend {
+    display: none;
+}
+
+#add-report-dialog [hidden] {
+    display: none;
+}
+
+@media (max-width: 700px) {
+    #add-report-dialog {
+        padding: 16px 16px calc(48px + env(safe-area-inset-bottom));
+    }
+}
+
 .shift-form:not(.is-guided) #shift-entry-fields,
 .shift-form.is-guided:not(.is-guided-review) #guided-controls {
     margin-top: auto;
@@ -3027,6 +3063,10 @@ main:focus,
     padding: 0;
     margin: 0;
     display: contents;
+}
+
+.add-report-step[hidden] {
+    display: none;
 }
 
 .add-report-step > * {

@@ -1,0 +1,124 @@
+import { describe, expect, test } from "./assert.js";
+import { withApp } from "./app-harness.js";
+
+function advanceToReports(app) {
+    for (let i = 0; i < 20; i += 1) {
+        if (app.element("#guided-question").textContent.includes("reports do you have")) return;
+        app.element("#guided-next").click();
+    }
+    throw new Error("Guided entry did not reach reports.");
+}
+
+describe("Guided entry flow", () => {
+    test("skips unanswered prompts and opens edit with validation errors", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        for (let i = 0; i < 20 && !app.element("#guided-next").hidden; i += 1) {
+            app.element("#guided-next").click();
+        }
+        expect(app.element("#form-actions").hidden).toBe(false);
+        expect(app.element("#shift-review").hidden).toBe(true);
+        expect(app.element("#shift-date-error").textContent).toBe("Date is required.");
+        expect(app.savedShifts()).toHaveLength(0);
+    }));
+
+    test("opens preview directly when the guided shift is valid", () => withApp(async (app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        for (let i = 0; i < 20 && app.element("#shift-review").hidden; i += 1) {
+            const prompt = app.element("#guided-question").textContent;
+            if (prompt.includes("date did")) app.fillForm({ date: "2026-10-22" });
+            if (prompt.includes("worked periods")) app.fillForm({ workedPeriods: ["Dinner"] });
+            if (prompt.includes("clock in")) app.fillForm({ clockIn: "16:00" });
+            if (prompt.includes("shift end")) app.fillForm({ clockOut: "22:00" });
+            if (prompt.includes("Did you have a break")) {
+                app.element("#shift-had-break-no").checked = true;
+            }
+            app.element("#guided-next").click();
+        }
+        expect(app.element("#shift-review").hidden).toBe(false);
+        expect(app.savedShifts()).toHaveLength(0);
+        const loaded = new Promise((resolve) => app.frame.addEventListener("load", resolve, { once: true }));
+        app.win.location.reload();
+        await loaded;
+        const doc = app.frame.contentDocument;
+        expect(doc.querySelector("#shift-review").hidden).toBe(false);
+        doc.querySelector("#edit-shift").click();
+        expect(doc.querySelector("#form-actions").hidden).toBe(false);
+    }));
+
+    test("guided reports preserve values, availability, and coverage", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        app.element("#add-flexible-report").click();
+        expect(app.element("#add-report-dialog").open).toBe(true);
+        app.element("#add-report-label").value = "Lunch";
+        app.fire(app.element("#add-report-label"), "input");
+        app.element("#add-report-next").click();
+        app.change("#add-report-coverage", "part");
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-baw-sales").value = "12.34";
+        app.fire(app.element("#add-report-baw-sales"), "input");
+        expect(app.savedDraft().reportEntry.values["add-report-baw-sales"]).toBe("12.34");
+        for (let i = 0; i < 20 && app.element("#add-report-submit").hidden; i += 1) {
+            if (app.element("#add-report-dialog-title").textContent.includes("tips numbers")) {
+                app.element("#add-report-no-tips").checked = true;
+                app.fire(app.element("#add-report-no-tips"), "change");
+            }
+            app.element("#add-report-next").click();
+        }
+        app.fire(app.element("#add-report-form"), "submit");
+        const report = app.win.readFormValues().reports[0];
+        expect(report.label).toBe("Lunch");
+        expect(report.coverage).toBe("part");
+        expect(report.bawSales).toBe(12.34);
+        expect(report.noTips).toBe(true);
+        expect(app.element("#add-report-dialog").open).toBe(false);
+    }));
+
+    test("restores an unfinished report and its current question on refresh", () => withApp(async (app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        app.element("#add-flexible-report").click();
+        app.element("#add-report-label").value = "Dinner";
+        app.fire(app.element("#add-report-label"), "input");
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-baw-sales").value = "17.50";
+        app.fire(app.element("#add-report-baw-sales"), "input");
+        const loaded = new Promise((resolve) => app.frame.addEventListener("load", resolve, { once: true }));
+        app.win.location.reload();
+        await loaded;
+        const doc = app.frame.contentDocument;
+        expect(doc.querySelector("#add-report-dialog").open).toBe(true);
+        expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("beer");
+        expect(doc.querySelector("#add-report-label").value).toBe("Dinner");
+        expect(doc.querySelector("#add-report-baw-sales").value).toBe("17.50");
+    }));
+
+    test("counts later reports and replaces earlier whole-shift reports", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        const addReport = (coverage) => {
+            app.element("#add-flexible-report").click();
+            app.element("#add-report-next").click();
+            app.change("#add-report-coverage", coverage);
+            app.element("#add-report-next").click();
+            app.element("#add-report-no-sales").checked = true;
+            app.fire(app.element("#add-report-no-sales"), "change");
+            app.element("#add-report-next").click();
+            app.element("#add-report-no-tips").checked = true;
+            app.fire(app.element("#add-report-no-tips"), "change");
+            expect(app.element("#add-report-submit").hidden).toBe(false);
+            app.fire(app.element("#add-report-form"), "submit");
+        };
+        addReport("whole");
+        addReport("part");
+        let reports = app.win.readFormValues().reports;
+        expect(reports[1].afterWhole).toBe(true);
+        addReport("whole");
+        reports = app.win.readFormValues().reports;
+        expect(reports.map((report) => report.coverage)).toEqual(["reference", "part", "whole"]);
+        expect(reports[1].afterWhole).toBeUndefined();
+    }));
+});

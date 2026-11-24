@@ -243,22 +243,6 @@ function keepFocusedFieldVisible() {
 document.addEventListener("focusin", () => window.setTimeout(keepFocusedFieldVisible, 300));
 window.visualViewport?.addEventListener("resize", keepFocusedFieldVisible);
 
-bindEvents();
-setNoteRows([]);
-initializeSettings();
-renderWorkplaces();
-renderDashboard();
-renderPreviousShifts();
-showView(getInitialView(), { historyAction: "replace" });
-document.documentElement.classList.remove("is-booting");
-if (loadNotice) {
-    setStatus(loadNotice, true);
-}
-if (!workplaceLoad.exists) {
-    openWorkplaceSetup({ firstRun: true });
-}
-registerServiceWorker();
-
 function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) {
         return;
@@ -745,6 +729,7 @@ function bindEvents() {
         const button = event.target.closest("[data-preset]");
         if (!button) return;
         addReportLabel.value = button.dataset.preset;
+        saveShiftDraft();
     });
 
     // Report "No" checkbox handlers
@@ -754,6 +739,7 @@ function bindEvents() {
         [...fieldsDiv.querySelectorAll("input[type='number']")].forEach(input => {
             input.disabled = event.target.checked;
         });
+        reportDialogShowStep(reportDialogState.currentStep);
     });
 
     addReportNoTips.addEventListener("change", (event) => {
@@ -762,6 +748,7 @@ function bindEvents() {
         [...fieldsDiv.querySelectorAll("input[type='number']")].forEach(input => {
             input.disabled = event.target.checked;
         });
+        reportDialogShowStep(reportDialogState.currentStep);
     });
 
     // Dialog navigation
@@ -769,22 +756,19 @@ function bindEvents() {
     addReportCancel.addEventListener("click", () => addReportDialog.close());
     document.getElementById("close-add-report-dialog").addEventListener("click", () => addReportDialog.close());
     addReportNext.addEventListener("click", () => reportDialogNextStep());
+    addReportForm.addEventListener("input", saveShiftDraft);
+    addReportForm.addEventListener("change", saveShiftDraft);
+    addReportDialog.addEventListener("close", saveShiftDraft);
     addReportForm.addEventListener("submit", (event) => {
         event.preventDefault();
         reportDialogAddReport();
     });
 
-    // Modify add-flexible-report button to open dialog instead
     document.getElementById("add-flexible-report").addEventListener("click", (event) => {
         event.preventDefault();
-        
-        // Check if in test mode
-        const isTestEnvironment = window.parent !== window;
-        if (!isTestEnvironment) {
-            // For regular users, show the dialog
+        if (entryMode === "guided" && !getEditingShift() && !guidedStep.review) {
             openAddReportDialog();
         } else {
-            // For tests, bypass the dialog and directly add report
             const node = addFlexibleReport();
             openReportEditor(node, true);
             updateMealPeriodFields();
@@ -795,7 +779,6 @@ function bindEvents() {
         }
     });
 
-    // Modify review-add-report button to open dialog
     document.getElementById("review-add-report").addEventListener("click", (event) => {
         event.preventDefault();
         editShiftFromReview();
@@ -803,22 +786,13 @@ function bindEvents() {
             guidedStep = { element: null, index: getGuidedSteps().length, review: true };
             updateShiftFormProgression();
         }
-        
-        // Check if in test mode
-        const isTestEnvironment = window.parent !== window;
-        if (!isTestEnvironment) {
-            // For regular users, show the dialog
-            openAddReportDialog();
-        } else {
-            // For tests, bypass the dialog and directly add report
-            const node = addFlexibleReport();
-            openReportEditor(node, true);
-            updateMealPeriodFields();
-            updateFlexibleReportSummary();
-            markShiftFormDirty();
-            recordFormHistory();
-            saveShiftDraft();
-        }
+        const node = addFlexibleReport();
+        openReportEditor(node, true);
+        updateMealPeriodFields();
+        updateFlexibleReportSummary();
+        markShiftFormDirty();
+        recordFormHistory();
+        saveShiftDraft();
     });
 }
 
@@ -827,31 +801,14 @@ function openAddReportDialog() {
     reportDialogState.currentStep = 0;
     reportDialogState.capabilities = getActiveShiftCapabilities();
     resetReportDialog();
+    addReportDialog.showModal();
     reportDialogShowStep(0);
-    
-    // For testing: check if we're in an iframe (test harness runs app in an iframe)
-    const isTestEnvironment = window.parent !== window;
-    
-    if (isTestEnvironment) {
-        // Auto-submit the dialog with default values for tests
-        reportDialogAddReport();
-    } else {
-        addReportDialog.showModal();
-    }
+    markShiftFormDirty();
+    saveShiftDraft();
 }
 
 function getActiveShiftCapabilities() {
-    const editing = getEditingShift();
-    const workplaceId = editing?.workplaceId || fields.workplace?.value;
-    const roleId = editing?.roleId || fields.role?.value;
-    
-    if (!workplaceId || !roleId) {
-        return null;
-    }
-    
-    const workplace = state.workplaces?.workplaces?.find(w => w.id === workplaceId);
-    const role = workplace?.roles?.find(r => r.id === roleId);
-    return role || null;
+    return selectedRoleCapabilities();
 }
 
 function resetReportDialog() {
@@ -872,21 +829,32 @@ function resetReportDialog() {
 }
 
 function getReportDialogSteps() {
-    const steps = [0]; // Label step always present
+    const steps = [
+        { selector: "#add-report-label", prompt: "What would you like to call this report?" },
+        { selector: "#add-report-coverage", prompt: "How should we count this report?" },
+    ];
     const capabilities = reportDialogState.capabilities;
-    
-    if (!capabilities) {
-        return steps;
-    }
-    
     if (capabilities.tracksSales) {
-        steps.push(1); // Sales step
+        steps.push({ selector: "#add-report-no-sales", prompt: "Do you have sales numbers for this report?" });
+        if (!document.getElementById("add-report-no-sales").checked) {
+            ["baw-sales", "food-sales", "liquor-sales", "na-sales", "additional-sales"].forEach((field) => {
+                steps.push({ selector: `#add-report-${field}`, prompt: `What are the ${document.querySelector(`#add-report-${field}`).closest("label").querySelector("span").textContent.toLowerCase()} sales?` });
+            });
+        }
     }
-    
     if (capabilities.receivesTips || capabilities.tipsOut || capabilities.receivesTipOut) {
-        steps.push(2); // Tips step
+        steps.push({ selector: "#add-report-no-tips", prompt: "Do you have tips numbers for this report?" });
+        if (!document.getElementById("add-report-no-tips").checked) {
+            const tipFields = [
+                ["cc-tips", capabilities.receivesTips], ["cash-tips", capabilities.receivesTips],
+                ["auto-gratuity", capabilities.receivesTips], ["tips-paid-out", capabilities.tipsOut],
+                ["tip-out-received", capabilities.receivesTipOut],
+            ];
+            tipFields.filter(([, enabled]) => enabled).forEach(([field]) => {
+                steps.push({ selector: `#add-report-${field}`, prompt: `What is the ${document.querySelector(`#add-report-${field}`).closest("label").querySelector("span").textContent.toLowerCase()} amount?` });
+            });
+        }
     }
-    
     return steps;
 }
 
@@ -896,13 +864,16 @@ function reportDialogShowStep(stepIndex) {
     const addReportSubmit = document.getElementById("add-report-submit");
     const steps = getReportDialogSteps();
     
-    // Hide all steps
-    document.querySelectorAll(".add-report-step").forEach(step => step.hidden = true);
-    
-    // Show current step
-    const currentStepDataIndex = steps[stepIndex];
-    const currentStep = document.querySelector(`[data-step-index="${currentStepDataIndex}"]`);
-    if (currentStep) currentStep.hidden = false;
+    const current = steps[stepIndex];
+    document.querySelectorAll(".add-report-step").forEach((step) => { step.hidden = true; });
+    document.querySelectorAll("#add-report-dialog-steps .field, #add-report-dialog-steps .report-toggle, #add-report-dialog-steps .field-hint").forEach((item) => { item.hidden = true; });
+    const control = document.querySelector(current.selector);
+    control.closest(".add-report-step").hidden = false;
+    control.closest(".field, .report-toggle").hidden = false;
+    if (control.type === "checkbox") {
+        document.getElementById(control.getAttribute("aria-describedby")).hidden = false;
+    }
+    document.getElementById("add-report-presets").parentElement.hidden = current.selector !== "#add-report-label";
     
     // Update buttons
     addReportBack.hidden = stepIndex === 0;
@@ -910,11 +881,9 @@ function reportDialogShowStep(stepIndex) {
     addReportNext.hidden = isLastStep;
     addReportSubmit.hidden = !isLastStep;
     
-    // Update title and hint
-    if (currentStep) {
-        const title = currentStep.querySelector("legend");
-        document.getElementById("add-report-dialog-title").textContent = title ? title.textContent : "Add Report";
-    }
+    document.getElementById("add-report-dialog-title").textContent = current.prompt;
+    document.getElementById("add-report-dialog-hint").textContent = `Report step ${stepIndex + 1} of ${steps.length}`;
+    control.focus({ preventScroll: true });
 }
 
 function reportDialogNextStep() {
@@ -922,6 +891,7 @@ function reportDialogNextStep() {
     if (reportDialogState.currentStep < steps.length - 1) {
         reportDialogState.currentStep++;
         reportDialogShowStep(reportDialogState.currentStep);
+        saveShiftDraft();
     }
 }
 
@@ -929,96 +899,48 @@ function reportDialogPreviousStep() {
     if (reportDialogState.currentStep > 0) {
         reportDialogState.currentStep--;
         reportDialogShowStep(reportDialogState.currentStep);
+        saveShiftDraft();
     }
 }
 
 function reportDialogAddReport() {
-    try {
-        // Build report object from form values
-        const report = {
-            id: `generic-${createShiftId()}`,
-            label: document.getElementById("add-report-label").value.trim() || `Report ${flexibleReportList.children.length + 1}`,
-            coverage: document.getElementById("add-report-coverage").value || "whole",
-        };
-
-        const capabilities = reportDialogState.capabilities;
-
-        // Handle sales data
-        if (!document.getElementById("add-report-no-sales").checked && capabilities?.tracksSales) {
-            report.bawSales = toNumber(document.getElementById("add-report-baw-sales").value);
-            report.foodSales = toNumber(document.getElementById("add-report-food-sales").value);
-            report.liquorSales = toNumber(document.getElementById("add-report-liquor-sales").value);
-            report.naBevSales = toNumber(document.getElementById("add-report-na-sales").value);
-            report.additionalSales = toNumber(document.getElementById("add-report-additional-sales").value);
-        } else if (document.getElementById("add-report-no-sales").checked) {
-            report.noSales = true;
+    const node = addFlexibleReport();
+    const controls = {
+        label: "label", bawSales: "baw-sales", foodSales: "food-sales",
+        liquorSales: "liquor-sales", naBevSales: "na-sales", additionalSales: "additional-sales",
+        ccTips: "cc-tips", cashTips: "cash-tips", autoGratuity: "auto-gratuity",
+        tipsPaidOut: "tips-paid-out", tipOutReceived: "tip-out-received",
+    };
+    Object.entries(controls).forEach(([field, id]) => {
+        if (field === "label" || capabilityForField(field, reportDialogState.capabilities)) {
+            node.querySelector(`[data-report-field="${field}"]`).value = document.getElementById(`add-report-${id}`).value;
         }
-
-        // Handle tips data
-        if (!document.getElementById("add-report-no-tips").checked && (capabilities?.receivesTips || capabilities?.tipsOut || capabilities?.receivesTipOut)) {
-            if (capabilities?.receivesTips) {
-                report.ccTips = toNumber(document.getElementById("add-report-cc-tips").value);
-                report.cashTips = toNumber(document.getElementById("add-report-cash-tips").value);
-                report.autoGratuity = toNumber(document.getElementById("add-report-auto-gratuity").value);
-            }
-            if (capabilities?.tipsOut) {
-                report.tipsPaidOut = toNumber(document.getElementById("add-report-tips-paid-out").value);
-            }
-            if (capabilities?.receivesTipOut) {
-                report.tipOutReceived = toNumber(document.getElementById("add-report-tip-out-received").value);
-            }
-        } else if (document.getElementById("add-report-no-tips").checked) {
-            report.noTips = true;
-        }
-
-        // Add the report to the flexible report list
-        const node = addFlexibleReport(report.id);
-        
-        // Populate the node with report data
-        const fields_map = {
-            label: "label",
-            bawSales: "baw-sales",
-            foodSales: "food-sales",
-            liquorSales: "liquor-sales",
-            naBevSales: "na-sales",
-            additionalSales: "additional-sales",
-            ccTips: "cc-tips",
-            cashTips: "cash-tips",
-            autoGratuity: "auto-gratuity",
-            tipsPaidOut: "tips-paid-out",
-            tipOutReceived: "tip-out-received",
-        };
-
-        Object.entries(fields_map).forEach(([reportKey, fieldKey]) => {
-            if (Object.hasOwn(report, reportKey)) {
-                const control = node.querySelector(`[data-report-field="${fieldKey}"]`);
-                if (control) {
-                    control.value = report[reportKey];
-                }
+    });
+    const coverage = document.getElementById("add-report-coverage").value;
+    node.querySelector('[data-report-field="coverage"]').value = coverage;
+    node.querySelector('[data-report-field="noSales"]').checked = document.getElementById("add-report-no-sales").checked;
+    node.querySelector('[data-report-field="noTips"]').checked = document.getElementById("add-report-no-tips").checked;
+    if (coverage === "whole") {
+        [...flexibleReportList.children].filter((other) => other !== node).forEach((other) => {
+            const previousCoverage = other.querySelector('[data-report-field="coverage"]');
+            other.querySelector('[data-report-field="afterWhole"]').checked = false;
+            if (previousCoverage.value === "whole") {
+                previousCoverage.value = "reference";
+                other.querySelector('[data-report-field="strictWhole"]').checked = false;
             }
         });
-
-        // Update form state
-        updateMealPeriodFields();
-        updateFlexibleReportSummary();
-        markShiftFormDirty();
-        recordFormHistory();
-        saveShiftDraft();
-
-        // Close dialog and focus back to form
-        const dialog = document.getElementById("add-report-dialog");
-        if (dialog && dialog.open) {
-            dialog.close();
-        }
-        document.getElementById("add-flexible-report").focus();
-    } catch (error) {
-        console.error("Error in reportDialogAddReport:", error);
-        // For test compatibility, still try to close the dialog
-        const dialog = document.getElementById("add-report-dialog");
-        if (dialog && dialog.open) {
-            dialog.close();
-        }
+    } else if (coverage === "part") {
+        node.querySelector('[data-report-field="afterWhole"]').checked = [...flexibleReportList.children]
+            .some((other) => other !== node && other.querySelector('[data-report-field="coverage"]').value === "whole");
     }
+
+    updateMealPeriodFields();
+    updateFlexibleReportSummary();
+    markShiftFormDirty();
+    recordFormHistory();
+    document.getElementById("add-report-dialog").close();
+    saveShiftDraft();
+    document.getElementById("add-flexible-report").focus();
 }
 
 function showView(viewName, { historyAction = "push" } = {}) {
@@ -2023,6 +1945,7 @@ function editShiftFromReview() {
     shiftReviewing = false;
     document.getElementById("shift-review-card").replaceChildren();
     updateShiftFormProgression();
+    saveShiftDraft();
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     fields.date.focus({ preventScroll: true });
 }
@@ -2082,6 +2005,13 @@ function saveShiftDraft() {
             index: Number.isInteger(guidedStep.index) ? guidedStep.index : 0,
             review: guidedStep.review === true,
         },
+        progress: { ...shiftFormProgress },
+        reviewing: shiftReviewing,
+        reportEntry: document.getElementById("add-report-dialog").open ? {
+            step: reportDialogState.currentStep,
+            values: Object.fromEntries([...document.querySelectorAll("#add-report-form input, #add-report-form select")]
+                .map((input) => [input.id, input.type === "checkbox" ? input.checked : input.value])),
+        } : null,
     };
 
     try {
@@ -2131,6 +2061,12 @@ function readShiftDraft() {
                     || !draft.workedPeriodIds.every((id) => typeof id === "string" && /^worked-period-\d+$/.test(id))))
             || !Array.isArray(draft.notes)
             || !draft.notes.every((note) => typeof note === "string")
+            || (draft.progress && (typeof draft.progress.workplace !== "boolean" || typeof draft.progress.details !== "boolean"))
+            || (Object.hasOwn(draft, "reviewing") && typeof draft.reviewing !== "boolean")
+            || (draft.reportEntry && (!Number.isInteger(draft.reportEntry.step) || draft.reportEntry.step < 0
+                || !draft.reportEntry.values || typeof draft.reportEntry.values !== "object"
+                || Array.isArray(draft.reportEntry.values)
+                || !Object.values(draft.reportEntry.values).every((value) => typeof value === "string" || typeof value === "boolean")))
             || !stepIsValid) {
             throw new Error("Saved shift draft has an unsupported format.");
         }
@@ -2176,13 +2112,14 @@ function promptToResumeShiftDraft() {
         dialog.showModal();
         discardButton.focus();
     } else {
-        restoreShiftDraft(saved);
+        restoreShiftDraft(saved.draft);
     }
 }
 
 function restoreShiftDraft(draft) {
     resetForm();
     setEntryMode(draft.mode);
+    if (draft.progress) shiftFormProgress = { ...draft.progress };
 
     const values = { ...draft.values };
     const legacyMode = values["id:shift-use-flexible-reports"] === false
@@ -2315,7 +2252,39 @@ function restoreShiftDraft(draft) {
     if (unavailableFields.length > 0) {
         setStatus(`Some draft selections are no longer available: ${unavailableFields.join(", ")}. Review them before saving.`, true);
     }
+    if (draft.reviewing && !draft.reportEntry) {
+        const shift = readFormValues();
+        const issues = validateShift(shift, isShiftIncomplete(shift));
+        if (issues.length === 0) {
+            try {
+                validateFlexibleReports(shift.reports);
+                showShiftReview(shift);
+                return;
+            } catch (error) {
+                setStatus(error.message, true);
+            }
+        } else {
+            showValidationErrors(issues);
+            return;
+        }
+    }
     focusGuidedStep();
+    if (draft.reportEntry && draft.mode === "guided") {
+        openAddReportDialog();
+        Object.entries(draft.reportEntry.values).forEach(([id, value]) => {
+            const control = document.getElementById(id);
+            if (!control || !control.closest("#add-report-form")) return;
+            if (control.type === "checkbox" && typeof value === "boolean") {
+                control.checked = value;
+                control.dispatchEvent(new Event("change", { bubbles: true }));
+            } else if (typeof value === "string") {
+                control.value = value;
+            }
+        });
+        reportDialogState.currentStep = Math.min(draft.reportEntry.step, getReportDialogSteps().length - 1);
+        reportDialogShowStep(reportDialogState.currentStep);
+        saveShiftDraft();
+    }
 }
 
 function resumeShiftDraft() {
@@ -2393,18 +2362,15 @@ function moveGuidedStep(direction) {
         }
         return;
     }
-    if (direction > 0 && current < steps.length) {
-        const step = steps[current];
-        const issues = getGuidedStepIssues(step);
-        if (issues.length > 0) {
-            guidedNextAttempted = true;
-            showValidationErrors(issues);
-            updateShiftFormProgression();
-            return;
-        }
-    }
     if (direction > 0 && current >= steps.length) {
         return;
+    }
+    if (direction > 0 && steps[current]?.id === "shift-date-card") {
+        shiftFormProgress.workplace = true;
+        if (!isWorkplaceMode()) shiftFormProgress.details = true;
+    }
+    if (direction > 0 && steps[current]?.id === "shift-workplace-card") {
+        shiftFormProgress.details = true;
     }
     guidedNextAttempted = false;
     updateShiftFormProgression();
@@ -2415,6 +2381,27 @@ function moveGuidedStep(direction) {
     }
     guidedStep = { element: refreshedSteps[index] || null, index };
     updateShiftFormProgression();
+    markShiftFormDirty();
+    if (direction > 0 && index === refreshedSteps.length) {
+        const shift = readFormValues();
+        const issues = validateShift(shift);
+        if (issues.length === 0) {
+            try {
+                validateFlexibleReports(shift.reports);
+                clearValidationErrors();
+                showShiftReview(shift);
+                saveShiftDraft();
+                return;
+            } catch (error) {
+                setStatus(error.message, true);
+            }
+        } else {
+            showValidationErrors(issues);
+            saveShiftDraft();
+            return;
+        }
+    }
+    saveShiftDraft();
     focusGuidedStep();
 }
 
@@ -3220,7 +3207,7 @@ function showValidationErrors(issues, shouldFocus = true) {
 }
 
 function revealGuidedField(input) {
-    if (entryMode !== "guided" || getEditingShift()) {
+    if (entryMode !== "guided" || getEditingShift() || guidedStep.review) {
         return;
     }
     const step = getGuidedSteps().find((element) => element.contains(input));
@@ -5902,3 +5889,19 @@ function toNumber(value) {
 function formatInputAmount(value) {
     return value === "" || value === undefined || value === null ? "" : Number(value || 0).toFixed(2);
 }
+
+bindEvents();
+setNoteRows([]);
+initializeSettings();
+renderWorkplaces();
+renderDashboard();
+renderPreviousShifts();
+showView(getInitialView(), { historyAction: "replace" });
+document.documentElement.classList.remove("is-booting");
+if (loadNotice) {
+    setStatus(loadNotice, true);
+}
+if (!workplaceLoad.exists) {
+    openWorkplaceSetup({ firstRun: true });
+}
+registerServiceWorker();
