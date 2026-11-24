@@ -318,9 +318,27 @@ function checkForServiceWorkerUpdate() {
     });
 }
 
+let updateCheckStatusTimer = null;
+
+updateCheckStatus.addEventListener("click", () => {
+    updateCheckStatus.textContent = "";
+});
+
+document.getElementById("edit-history-message").addEventListener("click", (event) => {
+    event.currentTarget.textContent = "";
+});
+
+document.getElementById("dismiss-form-errors").addEventListener("click", () => {
+    document.getElementById("form-errors").hidden = true;
+});
+
 async function runManualUpdateCheck() {
     const setResult = (message) => {
         updateCheckStatus.textContent = message;
+        window.clearTimeout(updateCheckStatusTimer);
+        updateCheckStatusTimer = window.setTimeout(() => {
+            updateCheckStatus.textContent = "";
+        }, 6000);
     };
 
     if (!serviceWorkerRegistration) {
@@ -1423,6 +1441,8 @@ function handleListAction(event) {
 function createShiftId() {
     return Date.now() + Math.random();
 }
+
+formStatus.addEventListener("click", () => setStatus(""));
 
 function setStatus(message, isError = false) {
     if (formStatusTimeout !== null) {

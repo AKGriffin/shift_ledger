@@ -1382,20 +1382,36 @@ html:has(dialog[open]) body {
 }
 
 .form-status {
-    margin: 18px 0 0;
-    min-height: 24px;
-    padding: 12px 14px;
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    right: 16px;
+    z-index: 1000;
+    height: fit-content;
+    margin: 0;
+    padding: 12px 40px 12px 14px;
     border-radius: 10px;
-    background: rgba(16, 158, 98, 0.08);
+    background: #e8f7ef;
     color: var(--success);
     font-weight: 600;
-    border: 1px solid rgba(16, 158, 98, 0.2);
+    border: 1px solid rgba(16, 158, 98, 0.3);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+    cursor: pointer;
+}
+
+.form-status::after {
+    content: "\00d7";
+    position: absolute;
+    top: 8px;
+    right: 14px;
+    font-size: 22px;
+    line-height: 1;
 }
 
 .form-status.error {
-    background: rgba(217, 73, 95, 0.08);
+    background: #fdecef;
     color: var(--danger);
-    border-color: rgba(217, 73, 95, 0.2);
+    border-color: rgba(217, 73, 95, 0.4);
 }
 
 #form-status[hidden] {
@@ -2039,6 +2055,56 @@ legend {
     border-radius: 10px;
     background: var(--panel-alt);
     color: var(--text);
+}
+
+/* Floating toast overlays; kept out of layout flow so forms are never resized. */
+.form-errors:not([hidden]),
+.edit-history-message:not(:empty),
+#update-check-status:not(:empty) {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    right: 16px;
+    z-index: 1000;
+    height: fit-content;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+    margin: 0;
+    padding: 12px 40px 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--text);
+    font-size: 1rem;
+    font-weight: 600;
+    white-space: normal;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+.form-errors:not([hidden]) {
+    border-color: var(--danger);
+    font-weight: 400;
+}
+
+.edit-history-message:not(:empty),
+#update-check-status:not(:empty) {
+    cursor: pointer;
+}
+
+.edit-history-message:not(:empty)::after,
+#update-check-status:not(:empty)::after,
+.toast-dismiss {
+    content: "\00d7";
+    position: absolute;
+    top: 8px;
+    right: 14px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
 }
 
 .form-errors p {
