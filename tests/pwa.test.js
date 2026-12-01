@@ -15,6 +15,7 @@ describe("PWA updates", () => {
             "../assets/js/json-data.js",
             "../assets/js/json-data-core.js",
             "../assets/js/shift-domain.js",
+            "../assets/js/shift-csv.js",
             "../assets/js/shift-history.js",
             "../assets/js/settings.js",
             "../assets/js/shift-loading.js",

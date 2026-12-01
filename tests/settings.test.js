@@ -117,6 +117,24 @@ describe("Settings page", () => {
 });
 
 describe("CSV export", () => {
+    test("escapes spreadsheet formulas and quotes in exported notes", () => withApp({
+        shifts: [makeShift({ notes: ['=SUM(1,2)', 'A "quote"'] })],
+    }, async ({ element, win, openView }) => {
+        let blob;
+        const create = win.URL.createObjectURL;
+        const click = win.HTMLAnchorElement.prototype.click;
+        win.URL.createObjectURL = (value) => { blob = value; return "blob:test"; };
+        win.HTMLAnchorElement.prototype.click = () => {};
+        try {
+            openView("settings");
+            element("#export-csv").click();
+            expect(await blob.text()).toContain(`"'=SUM(1,2) | A ""quote"""`);
+        } finally {
+            win.URL.createObjectURL = create;
+            win.HTMLAnchorElement.prototype.click = click;
+        }
+    }));
+
     test("exports single flexible reports as JSON while retaining legacy amount columns", () => withApp({
         shifts: [makeShift({ foodSales: 125, reports: [
             { id: "generic-1", label: "Dinner", coverage: "whole", strictWhole: true, foodSales: 125 },
