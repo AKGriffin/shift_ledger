@@ -534,6 +534,17 @@ describe("Shift form workplace mode", () => {
         expect(element("#shift-role-hint").textContent).toContain("Filled");
     }));
 
+    test("preserves a custom worked period while filling other role defaults", () => withApp({ workplaces: sampleDataWithTemplate() }, ({ element, change, openView }) => {
+        openView("new-shift");
+        change("#shift-other-label", "Brunch");
+        change("#shift-clock-in", "17:00");
+        change("#shift-role", "r-1");
+        expect(element("#shift-other-label").value).toBe("Brunch");
+        expect(element("#shift-clock-in").value).toBe("17:00");
+        expect(element("#shift-clock-out").value).toBe("22:00");
+        expect(element("#shift-role-hint").textContent).toBe("Filled 4 empty fields from the Server template.");
+    }));
+
     test("saves a shift with workplace and role ids while keeping a job snapshot", () => withApp({ workplaces: sampleDataWithTemplate() }, ({ fillForm, submitForm, openView, savedShifts }) => {
         openView("new-shift");
         fillForm({

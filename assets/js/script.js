@@ -1991,28 +1991,24 @@ function applyRoleTemplate() {
         return;
     }
 
-    const template = match.role.template;
-    let filled = 0;
-    [
-        [fields.clockIn, template.useTimes === false ? "" : template.clockIn],
-        [fields.clockOut, template.useTimes === false ? "" : template.clockOut],
-        [fields.breakStart, template.useBreak === false ? "" : template.breakStart],
-        [fields.breakEnd, template.useBreak === false ? "" : template.breakEnd],
-    ].forEach(([field, value]) => {
-        if (value && !field.value) {
-            field.value = value;
-            filled += 1;
-        }
+    const updates = window.ShiftRoleTemplate.getPrefill(match.role.template, {
+        clockIn: fields.clockIn.value,
+        clockOut: fields.clockOut.value,
+        breakStart: fields.breakStart.value,
+        breakEnd: fields.breakEnd.value,
+        mealPeriod: fields.mealPeriod.value,
     });
-    if (template.mealPeriod && !fields.mealPeriod.value) {
-        fields.mealPeriod.value = template.mealPeriod;
-        if (["Lunch", "Dinner"].includes(template.mealPeriod)
+    Object.entries(updates).forEach(([field, value]) => {
+        fields[field].value = value;
+    });
+    if (updates.mealPeriod) {
+        if (["Lunch", "Dinner"].includes(updates.mealPeriod)
             && !getWorkedPeriodValues().length) {
-            fields.workedPeriods.value = template.mealPeriod;
-            fields.workedPeriods.dataset.legacyValue = template.mealPeriod;
+            fields.workedPeriods.value = updates.mealPeriod;
+            fields.workedPeriods.dataset.legacyValue = updates.mealPeriod;
         }
-        filled += 1;
     }
+    const filled = Object.keys(updates).length;
     if (filled > 0) {
         updateMealPeriodFields();
         markShiftFormDirty();

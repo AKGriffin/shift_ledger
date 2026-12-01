@@ -47,7 +47,7 @@ Serve the project directory with a static web server, then open `/tests/` in the
 Headless calculation and foundation tests use Node's built-in test runner (Node 22.7 or newer), without third-party packages:
 
 ```powershell
-node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\shift-draft-conversion.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js tests\shift-report-serialization.node.test.js tests\shift-report-steps.node.test.js tests\shift-record.node.test.js
+node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\shift-draft-conversion.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js tests\shift-report-serialization.node.test.js tests\shift-report-steps.node.test.js tests\shift-role-template.node.test.js tests\shift-record.node.test.js
 ```
 
 These tests cover shift calculations and validation, shift presentation, dashboard summaries, shift-history filtering and sorting, CSV generation, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
@@ -87,6 +87,8 @@ The `assets/js/shift-validation.js` module identifies missing fields and validat
 The `assets/js/shift-report-serialization.js` module builds flexible report data from form values, preserves historical fields according to role capabilities, and applies shared report coverage rules. The UI retains report controls and numeric input validation.
 
 The `assets/js/shift-report-steps.js` module selects report-dialog questions based on role capabilities and report availability. The UI retains prompts, navigation, and draft restoration.
+
+The `assets/js/shift-role-template.js` module selects role-template defaults for empty shift fields. The UI retains form updates, worked-period handling, and feedback.
 
 The `assets/js/shift-record.js` module assembles shift records from form values and supplied workplace context, preserving legacy fields and report compatibility values. The UI retains form reading and validation.
 
