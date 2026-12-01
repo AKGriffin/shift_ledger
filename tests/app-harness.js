@@ -187,7 +187,22 @@ async function runWithApp({ width = 1200, height = 1000, shifts, settings, workp
             frame.contentWindow.requestAnimationFrame(resolve)
         )));
 
-        return await callback(createHarness(frame, consoleErrors));
+        const uncaughtErrors = [];
+        const captureUncaughtErrors = () => {
+            frame.contentWindow.addEventListener("error", (event) => {
+                uncaughtErrors.push(event.message || "An uncaught error occurred in the app.");
+            });
+            frame.contentWindow.addEventListener("unhandledrejection", (event) => {
+                uncaughtErrors.push(`Unhandled rejection: ${String(event.reason)}`);
+            });
+        };
+        frame.addEventListener("load", captureUncaughtErrors);
+        captureUncaughtErrors();
+        const result = await callback(createHarness(frame, consoleErrors));
+        if (uncaughtErrors.length) {
+            throw new Error(`Uncaught app errors: ${uncaughtErrors.join("; ")}`);
+        }
+        return result;
     } finally {
         frame.remove();
         restoreItem(SHIFT_STORAGE_KEY, previous.shifts);

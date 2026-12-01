@@ -2,6 +2,39 @@ import { describe, expect, test } from "./assert.js";
 import { withApp } from "./app-harness.js";
 
 describe("PWA updates", () => {
+    test("precaches the standalone store and all its module dependencies on install", () => withApp(async (harness) => {
+        await harness.win.navigator.serviceWorker.ready;
+        const cache = await caches.open(`shift-ledger-shell-${harness.win.SHIFT_LEDGER_VERSION}`);
+        const modules = [
+            "../assets/js/actions.js",
+            "../assets/js/app-data.js",
+            "../assets/js/backup.js",
+            "../assets/js/app-updates.js",
+            "../assets/js/app-navigation.js",
+            "../assets/js/json-data.js",
+            "../assets/js/json-data-core.js",
+            "../assets/js/shift-domain.js",
+            "../assets/js/shift-history.js",
+            "../assets/js/settings.js",
+            "../assets/js/shift-loading.js",
+            "../assets/js/shift-draft-repository.js",
+            "../assets/js/shift-normalization.js",
+            "../assets/js/shift-repository.js",
+            "../assets/js/workplace-shift-linking.js",
+            "../assets/js/shift-reducer.js",
+            "../assets/js/shift-store.js",
+            "../assets/js/store.js",
+            "../assets/js/store-core.js",
+            "../assets/js/storage/adapter.js",
+            "../assets/js/storage/local-storage-core.js",
+            "../assets/js/storage/local-storage-adapter.js",
+        ];
+        for (const module of modules) {
+            const response = await cache.match(new URL(module, import.meta.url));
+            expect(response?.ok).toBe(true);
+        }
+    }));
+
     test("offers a manual reload when a new app worker takes control", () => withApp((harness) => {
         expect("serviceWorker" in harness.win.navigator).toBe(true);
 
@@ -29,6 +62,8 @@ describe("PWA updates", () => {
     }));
 
     test("explains manual update checks when no app worker is registered", () => withApp(async (harness) => {
+        // The real registration can finish at any time on localhost.
+        harness.win.eval("appUpdates.setRegistration(null)");
         harness.element("#check-for-updates").click();
         await Promise.resolve();
         expect(harness.element("#update-check-status").textContent).toContain("only available");

@@ -8,6 +8,50 @@
         return (hours || 0) * 60 + (minutes || 0);
     }
 
+    function validateTimePairs(shift) {
+        const issues = [];
+        if (shift.clockIn && shift.clockOut && toMinutes(shift.clockOut) === toMinutes(shift.clockIn)) {
+            issues.push({
+                field: "clockOut",
+                message: "Clock out must differ from clock in; an earlier time means the next day.",
+            });
+        }
+        if (shift.breakStart && !shift.breakEnd) {
+            issues.push({ field: "breakEnd", message: "Break end is required when a break starts." });
+        }
+        if (shift.breakEnd && !shift.breakStart) {
+            issues.push({ field: "breakStart", message: "Break start is required when a break ends." });
+        }
+        return issues;
+    }
+
+    function validateBreakRange(shift) {
+        if (!shift.breakStart || !shift.breakEnd) return [];
+        const issues = [];
+        const shiftStartMinutes = toMinutes(shift.clockIn);
+        let shiftEndMinutes = toMinutes(shift.clockOut);
+        if (shiftEndMinutes < shiftStartMinutes) shiftEndMinutes += 24 * 60;
+
+        let breakStartMinutes = toMinutes(shift.breakStart);
+        let breakEndMinutes = toMinutes(shift.breakEnd);
+        if (breakStartMinutes < shiftStartMinutes) breakStartMinutes += 24 * 60;
+        if (breakEndMinutes < shiftStartMinutes) breakEndMinutes += 24 * 60;
+        if (breakEndMinutes < breakStartMinutes) breakEndMinutes += 24 * 60;
+
+        if (breakEndMinutes <= breakStartMinutes) {
+            issues.push({ field: "breakEnd", message: "Break end must be later than break start." });
+        }
+        if (shift.clockIn && shift.clockOut && shiftEndMinutes > shiftStartMinutes) {
+            if (breakStartMinutes < shiftStartMinutes || breakStartMinutes >= shiftEndMinutes) {
+                issues.push({ field: "breakStart", message: "Break start must be during the shift." });
+            }
+            if (breakEndMinutes > shiftEndMinutes || breakEndMinutes <= shiftStartMinutes) {
+                issues.push({ field: "breakEnd", message: "Break end must be during the shift." });
+            }
+        }
+        return issues;
+    }
+
     function round(value) {
         return Number(value.toFixed(2));
     }
@@ -273,5 +317,7 @@
         hasTipReport,
         inferMissingReport,
         toMinutes,
+        validateBreakRange,
+        validateTimePairs,
     };
-})(window);
+})(globalThis);

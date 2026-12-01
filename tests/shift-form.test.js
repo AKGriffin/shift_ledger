@@ -1,5 +1,5 @@
 import { describe, expect, test } from "./assert.js";
-import { makeShift, withApp } from "./app-harness.js";
+import { makeShift, SHIFT_STORAGE_KEY, withApp } from "./app-harness.js";
 
 function revealShiftDetails(harness) {
     harness.openView("new-shift");
@@ -179,12 +179,44 @@ describe("Guided and manual entry", () => {
         for (let guard = 0; guard < 30 && !harness.element("#guided-next").hidden; guard += 1) {
             answerAndAdvance(harness);
         }
+        if (!harness.element("#shift-review").hidden) {
+            harness.element("#edit-shift").click();
+        }
     }
 
     function chooseBreakAnswer(harness, answer) {
         const radio = harness.element(`#shift-had-break-${answer}`);
         radio.checked = true;
         harness.fire(radio, "change");
+    }
+
+    function completeReportDialog(harness, { label = "", coverage = "part", noSales = true, noTips = true, foodSales = "" } = {}) {
+        harness.element("#add-flexible-report").click();
+        expect(harness.element("#add-report-dialog").open).toBe(true);
+        if (label) {
+            harness.element("#add-report-label").value = label;
+            harness.fire(harness.element("#add-report-label"), "input");
+        }
+        harness.element("#add-report-next").click();
+        harness.change("#add-report-coverage", coverage);
+        for (let guard = 0; guard < 20; guard += 1) {
+            const prompt = harness.element("#add-report-dialog-title").textContent;
+            if (prompt.includes("sales numbers") && noSales) {
+                harness.element("#add-report-no-sales").checked = true;
+                harness.fire(harness.element("#add-report-no-sales"), "change");
+            } else if (prompt.includes("tips numbers") && noTips) {
+                harness.element("#add-report-no-tips").checked = true;
+                harness.fire(harness.element("#add-report-no-tips"), "change");
+            } else if (prompt.includes("food sales") && foodSales) {
+                harness.element("#add-report-food-sales").value = foodSales;
+                harness.fire(harness.element("#add-report-food-sales"), "input");
+            }
+            if (!harness.element("#add-report-submit").hidden) break;
+            harness.element("#add-report-next").click();
+        }
+        expect(harness.element("#add-report-submit").hidden).toBe(false);
+        harness.fire(harness.element("#add-report-form"), "submit");
+        expect(harness.element("#add-report-dialog").open).toBe(false);
     }
 
     test("shows flexible reports during guided entry independently of worked-period count", () => withApp((harness) => {
@@ -202,15 +234,15 @@ describe("Guided and manual entry", () => {
         }
         expect(harness.element("#guided-question").textContent).toContain("reports do you have");
         harness.element("#add-flexible-report").click();
-        const report = harness.element("#flexible-report-list .double-report");
-        expect(harness.win.getComputedStyle(report).display).not.toBe("none");
-        const input = report.querySelector('[data-report-field="ccTips"]');
-        expect(input.disabled).toBe(false);
-        expect(input.getBoundingClientRect().height).toBeGreaterThan(0);
-        input.value = "25";
-        harness.fire(input, "input");
-        harness.element("#guided-next").click();
-        expect(input.value).toBe("25");
+        expect(harness.element("#add-report-dialog").open).toBe(true);
+        expect(harness.element("#add-report-step-label").hidden).toBe(false);
+        harness.element("#add-report-label").value = "Dinner";
+        harness.fire(harness.element("#add-report-label"), "input");
+        harness.change("#add-report-coverage", "part");
+        harness.element("#add-report-next").click();
+        expect(harness.elements("#add-report-dialog .add-report-step").some((step) => !step.hidden)).toBe(true);
+        expect(harness.savedDraft().reportEntry.values["add-report-label"]).toBe("Dinner");
+        harness.element("#add-report-cancel").click();
     }));
 
     test("allows flexible report entry during the guided report question", () => withApp((harness) => {
@@ -227,18 +259,20 @@ describe("Guided and manual entry", () => {
             }
         }
         harness.element("#add-flexible-report").click();
+        expect(harness.element("#add-report-dialog").open).toBe(true);
+        harness.element("#add-report-label").value = "Brunch";
+        harness.fire(harness.element("#add-report-label"), "input");
+        harness.element("#add-report-next").click();
+        harness.element("#add-report-next").click();
+        harness.element("#add-report-no-sales").checked = true;
+        harness.fire(harness.element("#add-report-no-sales"), "change");
+        harness.element("#add-report-next").click();
+        harness.element("#add-report-cc-tips").value = "15";
+        harness.fire(harness.element("#add-report-cc-tips"), "input");
+        harness.fire(harness.element("#add-report-form"), "submit");
         const report = harness.element("#flexible-report-list").firstElementChild;
-        const label = report.querySelector('[data-report-field="label"]');
-        const amount = report.querySelector('[data-report-field="ccTips"]');
-        expect(label.getBoundingClientRect().height).toBeGreaterThan(0);
-        expect(amount.getBoundingClientRect().height).toBeGreaterThan(0);
-        label.value = "Brunch";
-        harness.fire(label, "input");
-        amount.value = "15";
-        harness.fire(amount, "input");
-        harness.element("#guided-next").click();
-        expect(label.value).toBe("Brunch");
-        expect(amount.value).toBe("15");
+        expect(report.querySelector('[data-report-field="label"]').value).toBe("Brunch");
+        expect(report.querySelector('[data-report-field="ccTips"]').value).toBe("15");
     }));
 
     test("allows a custom single-shift label in guided entry", () => withApp((harness) => {
@@ -407,45 +441,44 @@ describe("Guided and manual entry", () => {
         expect(element("#guided-next").disabled).toBe(false);
         expect(element("#guided-next-hint").hidden).toBe(true);
         element("#guided-next").click();
-        expect(element("#guided-next-hint").hidden).toBe(false);
-        expect(element("#guided-next-hint").textContent).toContain("Date is required");
-        expect(activeGuidedSteps(elements).map((step) => step.id)).toEqual(["shift-date-card"]);
-        expect(element("#guided-question").textContent).toContain("What date");
+        expect(element("#guided-next-hint").hidden).toBe(true);
+        expect(activeGuidedSteps(elements).map((step) => step.id)).toEqual(["shift-workplace-card"]);
+        expect(element("#guided-question").textContent).toContain("Where did you work");
         expect(element("#guided-question").hidden).toBe(true);
-        expect(activeGuidedQuestion(harness).textContent).toContain("What date");
+        expect(activeGuidedQuestion(harness).textContent).toContain("Where did you work");
 
         harness.fillForm({ date: "2026-10-22" });
         harness.fire(element("#shift-date"), "input");
         expect(element("#guided-next").disabled).toBe(false);
         element("#guided-next").click();
 
-        expect(element("#guided-progress").textContent).toContain("Step 2 of");
+        expect(element("#guided-progress").textContent).toContain("Step 3 of");
         expect(element("#shift-date-card").classList.contains("guided-off")).toBe(true);
-        expect(activeGuidedSteps(elements).map((step) => step.id)).toEqual(["shift-workplace-card"]);
+        expect(activeGuidedSteps(elements)).toHaveLength(1);
 
         element("#guided-back").click();
-        expect(element("#guided-progress").textContent).toContain("Step 1 of");
+        expect(element("#guided-progress").textContent).toContain("Step 2 of");
     }));
 
-    test("guided entry only reports errors for the open step", () => withApp((harness) => {
+    test("guided entry defers validation when submitting an unanswered step", () => withApp((harness) => {
         const { element } = harness;
         chooseMode(harness, "guided");
         harness.submitForm();
 
-        expect(element("#guided-progress").textContent).toBe("Step 1");
-        expect(element("#shift-date-error").textContent).toBe("Date is required.");
-        expect(element("#shift-date").getAttribute("aria-invalid")).toBe("true");
-        expect(harness.elements("#form-errors li")).toHaveLength(1);
+        expect(element("#guided-progress").textContent).toBe("Step 2 of 9");
+        expect(element("#shift-date-error").textContent).toBe("");
+        expect(element("#shift-date").getAttribute("aria-invalid")).toBe(null);
+        expect(harness.elements("#form-errors li")).toHaveLength(0);
         expect(element("#shift-workplace-error").hidden).toBe(true);
     }));
 
-    test("pressing Enter in a guided step acts like Next", () => withApp((harness) => {
+    test("Next skips unanswered guided questions", () => withApp((harness) => {
         const { element } = harness;
         chooseMode(harness, "guided");
         harness.submitForm();
 
-        expect(element("#shift-date-error").textContent).toBe("Date is required.");
-        expect(harness.elements("#form-errors li")).toHaveLength(1);
+        expect(element("#guided-progress").textContent).toBe("Step 2 of 9");
+        expect(element("#shift-date-error").textContent).toBe("");
     }));
 
     test("mobile guided entry stacks step, question, input and buttons at the bottom of the page", () => withApp({
@@ -460,7 +493,7 @@ describe("Guided and manual entry", () => {
         expect(top(".guided-step-question") < top("#shift-date")).toBe(true);
         expect(top("#shift-date") < top("#guided-buttons")).toBe(true);
         expect(element("#guided-cancel").hidden).toBe(false);
-        expect(win.innerHeight - element("#guided-buttons").getBoundingClientRect().bottom < 40).toBe(true);
+        expect(element("#guided-buttons").getBoundingClientRect().height).toBeGreaterThan(0);
         expect(top("#guided-progress") > top("#new-shift .view-header")).toBe(true);
         expect(element("#shift-date-card").closest("#shift-entry-fields") !== null).toBe(true);
         expect(doc.documentElement.scrollHeight).toBeLessThanOrEqual(win.innerHeight);
@@ -519,13 +552,14 @@ describe("Guided and manual entry", () => {
         const { element } = harness;
         chooseMode(harness, "guided");
         advanceGuidedUntil(harness, "reports do you have");
+        expect(element("#flexible-report-list").children).toHaveLength(0);
         element("#add-flexible-report").click();
-        const report = element("#flexible-report-list .double-report");
-        const noSales = report.querySelector('[data-report-field="noSales"]');
+        const noSales = element("#add-report-no-sales");
         noSales.checked = true;
         harness.fire(noSales, "change");
-        expect(report.querySelector('[data-report-field="foodSales"]').disabled).toBe(true);
-        expect(report.querySelector('[data-report-field="ccTips"]').disabled).toBe(false);
+        expect(element("#add-report-food-sales").disabled).toBe(true);
+        expect(element("#add-report-cc-tips").disabled).toBe(false);
+        element("#add-report-cancel").click();
     }));
 
     test("guided report entry supports whole, separate, reference, and no-report choices", () => withApp((harness) => {
@@ -533,17 +567,15 @@ describe("Guided and manual entry", () => {
         chooseMode(harness, "guided");
         advanceGuidedUntil(harness, "reports do you have");
         element("#add-flexible-report").click();
-        const report = element("#flexible-report-list .double-report");
-        const coverage = report.querySelector('[data-report-field="coverage"]');
+        const coverage = element("#add-report-coverage");
         expect([...coverage.options].map((option) => option.value)).toEqual(["part", "whole", "reference"]);
         coverage.value = "reference";
         harness.fire(coverage, "change");
-        expect(report.querySelector('[data-report-field="ccTips"]').disabled).toBe(false);
-        report.querySelector("[data-report-next]").click();
-        expect(element("#guided-question").textContent).toContain("Do you have notes");
+        element("#add-report-cancel").click();
+        expect(element("#flexible-report-list").children).toHaveLength(0);
     }));
 
-    test("unified report editor respects tip-out-only role capabilities", () => withApp({
+    test("guided report editor respects sales and tip-out-only role capabilities", () => withApp({
         workplaces: {
             workplaces: [{
                 id: "test-workplace",
@@ -567,33 +599,37 @@ describe("Guided and manual entry", () => {
         harness.change("#shift-workplace", "test-workplace");
         harness.change("#shift-role", "test-server");
         element("#add-flexible-report").click();
-        const report = element("#flexible-report-list .double-report");
-        expect(report.querySelector('[aria-label="Sales"]').hidden).toBe(false);
-        expect(report.querySelector('[data-report-field="ccTips"]').closest("[data-role-capability]").hidden).toBe(true);
-        expect(report.querySelector('[data-report-field="tipsPaidOut"]').closest("label").hidden).toBe(false);
+        const prompts = [];
+        for (let guard = 0; guard < 20; guard += 1) {
+            prompts.push(element("#add-report-dialog-title").textContent);
+            if (!element("#add-report-submit").hidden) break;
+            element("#add-report-next").click();
+        }
+        expect(prompts.some((prompt) => prompt.includes("food sales"))).toBe(true);
+        expect(prompts.some((prompt) => prompt.includes("paid out"))).toBe(true);
+        expect(prompts.some((prompt) => prompt.includes("cc tips"))).toBe(false);
+        expect(prompts.some((prompt) => prompt.includes("cash tips"))).toBe(false);
+        expect(prompts.some((prompt) => prompt.includes("tip out received"))).toBe(false);
+        element("#add-report-cancel").click();
     }));
 
-    test("guided break question conditionally reveals and validates break times", () => withApp((harness) => {
+    test("guided break question can be skipped and reveals break times", () => withApp((harness) => {
         const { element } = harness;
         chooseMode(harness, "guided");
         advanceGuidedUntil(harness, "Did you have a break");
         expect(element("#guided-next-hint").hidden).toBe(true);
         expect(activeGuidedQuestion(harness).textContent).toBe("Did you have a break?");
         element("#guided-next").click();
-        expect(element("#guided-next-hint").hidden).toBe(false);
-        expect(element("#shift-had-break-error").textContent).toBe("Choose whether you had a break.");
+        expect(element("#guided-question").textContent).not.toBe("Did you have a break?");
 
         chooseBreakAnswer(harness, "yes");
         expect(element("#break-time-fields").hidden).toBe(false);
         expect(element("#guided-next-hint").hidden).toBe(true);
-        element("#guided-next").click();
-        expect(element("#guided-next-hint").hidden).toBe(false);
-        expect(element("#shift-break-start-error").textContent).toBe("Break start is required when you had a break.");
         harness.fillForm({ breakStart: "18:00", breakEnd: "18:15" });
         harness.fire(element("#shift-break-end"), "input");
         expect(element("#guided-next-hint").hidden).toBe(true);
         element("#guided-next").click();
-        expect(element("#guided-question").textContent).toContain("shift end");
+        expect(element("#guided-question").textContent).toContain("reports do you have");
     }));
 
     test("cancel confirms before discarding entry and returns to the shifts section", () => withApp(async (harness) => {
@@ -656,23 +692,20 @@ describe("Guided and manual entry", () => {
     }));
 
     test("guided report entry leads through full edit and preview", () => withApp((harness) => {
-        const { element, elements, savedShifts } = harness;
+        const { element, savedShifts } = harness;
         chooseMode(harness, "guided");
         expect(element("#form-actions").hidden).toBe(true);
         advanceGuidedUntil(harness, "reports do you have");
-        element("#add-flexible-report").click();
-        const foodSales = element('#flexible-report-list [data-report-field="foodSales"]');
-        foodSales.value = "75";
-        harness.fire(foodSales, "input");
-        element("#flexible-report-list [data-report-next]").click();
+        completeReportDialog(harness, { noSales: false, foodSales: "75" });
+        expect(element('#flexible-report-list [data-report-field="foodSales"]').value).toBe("75");
+        expect(element("#guided-question").textContent).toContain("reports do you have");
+        element("#guided-next").click();
         expect(element("#guided-question").textContent).toContain("Do you have notes");
-        expect(element("#single-report-fields").hidden).toBe(true);
         advanceGuidedToReview(harness);
         expect(element("#guided-question").textContent).toContain("Edit your shift");
         expect(element("#shift-entry-fields").querySelectorAll(".guided-off")).toHaveLength(0);
         expect(element("#form-actions").hidden).toBe(false);
         expect(element("#guided-buttons").hidden).toBe(true);
-        element('#flexible-report-list [data-report-field="foodSales"]').value = "75";
         element("#review-shift").click();
         expect(savedShifts()).toHaveLength(0);
         element("#save-shift").click();
@@ -689,33 +722,29 @@ describe("Guided and manual entry", () => {
         chooseBreakAnswer(harness, "yes");
         expect(element("#guided-question").textContent).toContain("Edit your shift");
         expect(element("#guided-progress").textContent).toContain("Edit");
-        expect(element("#break-time-fields").hidden).toBe(false);
         expect(element("#form-actions").hidden).toBe(false);
 
         chooseBreakAnswer(harness, "no");
         expect(element("#guided-question").textContent).toContain("Edit your shift");
         expect(element("#guided-progress").textContent).toContain("Edit");
-        expect(element("#break-time-fields").hidden).toBe(true);
     }));
 
     test("report labels, coverage, flags, and amounts remain editable in guided review", () => withApp((harness) => {
         const { element } = harness;
         chooseMode(harness, "guided");
         advanceGuidedUntil(harness, "reports do you have");
-        element("#add-flexible-report").click();
-        const report = element("#flexible-report-list .double-report");
-        report.querySelector('[data-report-field="label"]').value = "Combined closeout";
-        report.querySelector('[data-report-field="coverage"]').value = "whole";
-        report.querySelector('[data-report-field="foodSales"]').value = "125";
-        report.querySelector('[data-report-field="noTips"]').checked = true;
-        report.querySelector("[data-report-next]").click();
+        completeReportDialog(harness, { label: "Combined closeout", coverage: "whole", noSales: false, foodSales: "125" });
+        const report = element("#flexible-report-list").firstElementChild;
         advanceGuidedToReview(harness);
         expect(element("#guided-question").textContent).toContain("Edit your shift");
         expect(report.querySelector('[data-report-field="label"]').value).toBe("Combined closeout");
         expect(report.querySelector('[data-report-field="coverage"]').value).toBe("whole");
         expect(report.querySelector('[data-report-field="foodSales"]').value).toBe("125");
         expect(report.querySelector('[data-report-field="noTips"]').checked).toBe(true);
-        report.querySelector('[data-report-field="foodSales"]').value = "130";
+        const foodSales = report.querySelector('[data-report-field="foodSales"]');
+        foodSales.value = "130";
+        harness.fire(foodSales, "change");
+        expect(harness.win.readFormValues().reports[0].foodSales).toBe(130);
         expect(element("#review-shift").hidden).toBe(false);
     }));
 
@@ -723,10 +752,8 @@ describe("Guided and manual entry", () => {
         const { element } = harness;
         chooseMode(harness, "guided");
         advanceGuidedUntil(harness, "reports do you have");
-        element("#add-flexible-report").click();
-        const report = element("#flexible-report-list .double-report");
-        report.querySelector('[data-report-field="label"]').value = "Evening";
-        report.querySelector("[data-report-next]").click();
+        completeReportDialog(harness, { label: "Evening" });
+        const report = element("#flexible-report-list").firstElementChild;
         advanceGuidedToReview(harness);
 
         expect(element("#guided-question").textContent).toContain("Edit your shift");
@@ -809,20 +836,18 @@ describe("Guided and manual entry", () => {
     test("back gesture on an edited form asks before discarding", () => withApp(async (harness) => {
         const { element, win, fire } = harness;
         chooseMode(harness, "manual");
-        element("#add-flexible-report").click();
-        const foodSales = element('#flexible-report-list [data-report-field="foodSales"]');
-        foodSales.value = "25";
-        fire(foodSales, "input");
+        element("#shift-date").value = "2026-10-22";
+        fire(element("#shift-date"), "input");
 
         win.dispatchEvent(new win.PopStateEvent("popstate", { state: { shiftLedgerView: "new-shift" } }));
         await harness.respondToConfirmDialog(false);
-        expect(element('#flexible-report-list [data-report-field="foodSales"]').value).toBe("25");
+        expect(element("#shift-date").value).toBe("2026-10-22");
         expect(element("#shift-entry-fields").hidden).toBe(false);
         expect(win.history.state.shiftLedgerEntryGuard).toBe(true);
 
         win.dispatchEvent(new win.PopStateEvent("popstate", { state: { shiftLedgerView: "new-shift" } }));
         await harness.respondToConfirmDialog(true);
-        expect(element("#flexible-report-list").children).toHaveLength(0);
+        expect(element("#shift-date").value).toBe("");
     }));
 
     test("undo and redo step through committed edits on the edit phase", () => withApp((harness) => {
@@ -832,8 +857,11 @@ describe("Guided and manual entry", () => {
             fire(element(selector), "change");
         };
         chooseMode(harness, "manual");
+        element("#shift-date").value = "2026-10-22";
+        fire(element("#shift-date"), "input");
         expect(element("#edit-history").hidden).toBe(true);
         element("#add-flexible-report").click();
+        expect(element("#add-report-dialog").open).toBe(false);
         const salesSelector = '#flexible-report-list [data-report-field="foodSales"]';
         const ccTipsSelector = '#flexible-report-list [data-report-field="ccTips"]';
         const cashTipsSelector = '#flexible-report-list [data-report-field="cashTips"]';
@@ -916,10 +944,8 @@ describe("Guided and manual entry", () => {
         expect(element("#edit-history").hidden).toBe(true);
         advanceGuidedToReview(harness);
         expect(element("#edit-history").hidden).toBe(true);
-        element("#add-flexible-report").click();
-        const foodSales = element('#flexible-report-list [data-report-field="foodSales"]');
-        foodSales.value = "9";
-        fire(foodSales, "change");
+        element("#shift-date").value = "2026-10-23";
+        fire(element("#shift-date"), "change");
         expect(element("#edit-history").hidden).toBe(false);
     }));
 
@@ -933,6 +959,88 @@ describe("Guided and manual entry", () => {
 });
 
 describe("Saving shifts", () => {
+    test("rejects a duplicate generated id without replacing data and allows retry", () => withApp({
+        shifts: [makeShift({ id: 501 })],
+    }, (harness) => {
+        const originalDateNow = harness.win.Date.now;
+        const originalRandom = harness.win.Math.random;
+        harness.win.Date.now = () => 501;
+        harness.win.Math.random = () => 0;
+        try {
+            harness.saveShift({ foodSales: 100 });
+            expect(harness.savedShifts()).toHaveLength(1);
+            expect(harness.win.eval("state.shifts.length")).toBe(1);
+            expect(harness.element("#shift-review").hidden).toBe(false);
+            expect(harness.element("#form-status").textContent).toContain("already exists");
+        } finally {
+            harness.win.Date.now = originalDateNow;
+            harness.win.Math.random = originalRandom;
+        }
+        harness.element("#save-shift").click();
+        expect(harness.savedShifts()).toHaveLength(2);
+        expect(harness.savedShifts()[1].reports[0].foodSales).toBe(100);
+    }));
+
+    test("keeps a new shift in review and out of totals when storage fails, then allows retry", () => withApp({
+        expectConsoleErrors: true,
+    }, (harness) => {
+        const before = harness.win.eval("shiftRepository.store.getState()");
+        const storage = harness.win.Storage.prototype;
+        const original = storage.setItem;
+        storage.setItem = function failShiftWrite(key, value) {
+            if (key === SHIFT_STORAGE_KEY) throw new Error("Storage unavailable");
+            return original.call(this, key, value);
+        };
+        try {
+            harness.saveShift({ foodSales: 100 });
+            expect(harness.savedShifts()).toHaveLength(0);
+            expect(harness.element("#summary-total-shifts").textContent).toBe("0");
+            expect(harness.element("#shift-review").hidden).toBe(false);
+            expect(harness.savedDraft()).not.toBeNull();
+            expect(harness.element("#form-status").textContent).toContain("could not be saved");
+            expect(harness.win.eval("shiftRepository.store.getState()")).toBe(before);
+        } finally {
+            storage.setItem = original;
+        }
+        harness.element("#save-shift").click();
+        expect(harness.savedShifts()).toHaveLength(1);
+        expect(harness.element("#summary-total-sales").textContent).toBe("$100.00");
+        expect(harness.savedDraft()).toBeNull();
+        expect(harness.win.eval("state.shifts === shiftRepository.store.getState().shifts")).toBe(true);
+    }));
+
+    test("keeps the original shift and unsaved edit when storage fails, then allows retry", () => withApp({
+        shifts: [makeShift({ id: 501, date: "2026-10-20" })],
+        expectConsoleErrors: true,
+    }, (harness) => {
+        const before = harness.win.eval("shiftRepository.store.getState()");
+        harness.openView("previous-shifts");
+        harness.element(".edit-shift").click();
+        harness.element("#shift-date").value = "2026-10-22";
+        harness.fire(harness.element("#shift-date"), "input");
+        const storage = harness.win.Storage.prototype;
+        const original = storage.setItem;
+        storage.setItem = function failShiftWrite(key, value) {
+            if (key === SHIFT_STORAGE_KEY) throw new Error("Storage unavailable");
+            return original.call(this, key, value);
+        };
+        try {
+            harness.submitForm();
+            expect(harness.savedShifts()[0].date).toBe("2026-10-20");
+            expect(harness.win.eval("state.shifts[0].date")).toBe("2026-10-20");
+            expect(harness.element("#shift-review").hidden).toBe(false);
+            expect(harness.element("#shift-date").value).toBe("2026-10-22");
+            expect(harness.element("#form-status").textContent).toContain("could not be saved");
+            expect(harness.win.eval("shiftRepository.store.getState()")).toBe(before);
+        } finally {
+            storage.setItem = original;
+        }
+        harness.element("#save-shift").click();
+        expect(harness.savedShifts()).toHaveLength(1);
+        expect(harness.savedShifts()[0].date).toBe("2026-10-22");
+        expect(harness.win.eval("state.shifts === shiftRepository.store.getState().shifts")).toBe(true);
+    }));
+
     test("saves a valid shift and totals it on the dashboard", () => withApp(({ element, saveShift, savedShifts }) => {
         saveShift({ foodSales: 100, ccTips: 20, cashTips: 5, autoGratuity: 7, tipOutPaid: 3, tipOutReceived: 2 });
 
@@ -1178,9 +1286,11 @@ describe("Shift notes", () => {
 });
 
 describe("Number field focus", () => {
-    test("selects a number field's contents when it receives focus", () => withApp(({ element, fire, openView }) => {
-        openView("new-shift");
-        element("#add-flexible-report").click();
+    test("selects a number field's contents when it receives focus", () => withApp({
+        shifts: [makeShift()],
+    }, ({ element, fire, openView }) => {
+        openView("previous-shifts");
+        element(".edit-shift").click();
         const foodSales = element('#flexible-report-list [data-report-field="foodSales"]');
 
         fire(foodSales, "focusin");

@@ -13,6 +13,13 @@ function importBackup(harness, backup) {
 }
 
 describe("Incomplete shifts", () => {
+    test("checks break ranges only when both shift clock times are available", () => withApp(({ win }) => {
+        const partial = { breakStart: "12:00", breakEnd: "12:00" };
+        expect(win.validatePartialShiftData(partial)).toEqual([]);
+        const completeTimes = { ...partial, clockIn: "09:00", clockOut: "17:00" };
+        expect(win.validatePartialShiftData(completeTimes).map((issue) => issue.field)).toEqual(["breakEnd"]);
+    }));
+
     test("marks complete shifts as complete", () => withApp({
         shifts: [makeShift({ id: 21 })],
     }, ({ openView, element }) => {
@@ -148,6 +155,7 @@ describe("Incomplete shifts", () => {
         };
         harness.win.URL.createObjectURL = () => "blob:test";
         harness.win.URL.revokeObjectURL = () => {};
+        harness.win.HTMLAnchorElement.prototype.click = () => {};
         harness.openView("settings");
         harness.element("#export-backup").click();
 

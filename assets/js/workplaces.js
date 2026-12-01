@@ -245,9 +245,9 @@
         try {
             raw = storage.getItem(STORAGE_KEY);
             if (raw === null) {
-                return { data: emptyData(), exists: false, notice: "" };
+                return { data: emptyData(), exists: false, notice: "", writeBlocked: false };
             }
-            return { data: normalizeData(JSON.parse(raw)), exists: true, notice: "" };
+            return { data: normalizeData(JSON.parse(raw)), exists: true, notice: "", writeBlocked: false };
         } catch (error) {
             console.error("Unable to read stored workplaces:", error);
             let kept = false;
@@ -262,7 +262,8 @@
             return {
                 data: { ...emptyData(), setupDismissed: true },
                 exists: true,
-                notice: `Saved workplaces could not be read.${kept ? " A copy of the original data was kept in this browser." : ""}`,
+                notice: `Saved workplaces could not be read. Workplace changes are disabled to protect the original data.${kept ? " A copy of the original data was kept in this browser." : ""} Restore a compatible backup containing workplaces to make changes.`,
+                writeBlocked: true,
             };
         }
     }
@@ -598,4 +599,4 @@
         setHourlyWage,
         validateName,
     };
-})(window);
+})(globalThis);

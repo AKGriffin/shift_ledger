@@ -1,6 +1,20 @@
 import { describe, expect, test } from "./assert.js";
 import { makeShift, withApp } from "./app-harness.js";
 
+describe("App test harness", () => {
+    test("fails a workflow when an app event handler throws", async () => {
+        let failure = "";
+        try {
+            await withApp(({ win }) => {
+                win.dispatchEvent(new win.ErrorEvent("error", { message: "workflow failure" }));
+            });
+        } catch (error) {
+            failure = error.message;
+        }
+        expect(failure).toContain("Uncaught app errors: workflow failure");
+    });
+});
+
 function revealShiftDetails({ element, fire, openView }) {
     openView("new-shift");
     element("#shift-date").value = "2026-10-22";
@@ -200,9 +214,9 @@ describe("Mobile navigation", () => {
         height: 667,
     }, ({ element, fire, win }) => {
         element("#open-new-shift").click();
-        const foodSales = element("#shift-food-sales");
-        foodSales.value = "25";
-        fire(foodSales, "input");
+        const date = element("#shift-date");
+        date.value = "2026-10-22";
+        fire(date, "input");
 
         win.dispatchEvent(new win.PopStateEvent("popstate", {
             state: { shiftLedgerView: "dashboard" },
@@ -213,7 +227,7 @@ describe("Mobile navigation", () => {
             state: { shiftLedgerView: "new-shift" },
         }));
         expect(element("#new-shift").classList.contains("is-visible")).toBe(true);
-        expect(foodSales.value).toBe("25");
+        expect(element("#shift-date").value).toBe("2026-10-22");
     }));
 
     test("keeps mobile history controls and its filter dialog within the viewport", () => withApp({

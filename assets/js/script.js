@@ -1,17 +1,7 @@
-const STORAGE_KEY = "shift-ledger-shifts-v1";
-const SHIFT_DRAFT_KEY = `${STORAGE_KEY}-draft`;
-const SETTINGS_KEY = "shift-ledger-settings-v1";
-const VIEW_HISTORY_KEY = "shiftLedgerView";
-const SHIFT_GUARD_KEY = "shiftLedgerEntryGuard";
+const { STORAGE_KEY, hasUnsafeJsonNumbers } = window.ShiftLoading;
 const DASHBOARD_STATS = ["shifts", "hours", "sales", "tips"];
-const VIEW_TITLES = {
-    "dashboard": "Dashboard",
-    "new-shift": "New Shift",
-    "previous-shifts": "Shifts",
-    "paystubs": "Paystubs",
-    "settings": "Settings",
-};
-const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport, toMinutes } = window.ShiftMath;
+const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport, toMinutes, validateBreakRange, validateTimePairs } = window.ShiftMath;
+const { createShiftId, getNotes, normalizeImportedShift, dedupeShiftIds, capabilityForField, reportAmountFields, salesAmountFields, tipAmountFields } = window.ShiftNormalization;
 const CARD_BREAKDOWN_SELECTORS = {
     foodSales: ".card-food-sales",
     bawSales: ".card-baw-sales",
@@ -24,33 +14,42 @@ const CARD_BREAKDOWN_SELECTORS = {
     tipOutReceived: ".card-tip-out-received",
 };
 
-const RECOVERY_KEY = "shift-ledger-shifts-v1-recovery";
-const PRE_WORKPLACES_KEY = "shift-ledger-shifts-v1-pre-workplaces";
-const PRE_FLEXIBLE_REPORTS_KEY = "shift-ledger-shifts-v1-pre-flexible-reports";
-const MEAL_PERIODS = ["Lunch", "Dinner", "Double", "Other"];
-const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ADD_WORKPLACE_OPTION = "__add_workplace__";
 const ADD_ROLE_OPTION = "__add_role__";
 const LEGACY_ROLE = "__legacy__";
-const reportAmountFields = [
-    "foodSales", "bawSales", "liquorSales", "naBevSales", "additionalSales",
-    "ccTips", "cashTips", "autoGratuity", "tipsPaidOut", "tipOutReceived",
-];
-const salesAmountFields = reportAmountFields.slice(0, 5);
-const tipAmountFields = reportAmountFields.slice(5);
 let loadNotice = "";
-let shiftStorageWriteBlocked = false;
 let setupSaved = false;
 let setupFirstRun = false;
 let setupReturnToShift = false;
 
-const workplaceLoad = window.Workplaces.load(localStorage);
+const shiftStorage = new window.ShiftLocalStorageCore.LocalStorageBackend(localStorage);
+const shiftDraftRepository = window.ShiftDraftRepository.create({ storage: localStorage });
+const shiftRepository = window.ShiftRepository.create({
+    storage: localStorage,
+    shiftStorage,
+    normalizeShift: normalizeImportedShift,
+    dedupeShiftIds,
+});
+const workplaceShiftLinking = window.WorkplaceShiftLinking.create({
+    storage: localStorage,
+    shiftStorage,
+    shiftRepository,
+});
+loadNotice = shiftRepository.loadResult.notice;
+const settingsRepository = window.AppData.createSettingsRepository(localStorage);
+const workplaceRepository = window.AppData.createWorkplaceRepository(localStorage);
+const workplaceLoad = workplaceRepository.loadResult;
 
 const state = {
-    shifts: loadShifts(),
-    workplaces: workplaceLoad.data,
-    settings: loadSettings(),
-    currentView: null,
+    get shifts() {
+        return shiftRepository.shifts;
+    },
+    get workplaces() {
+        return workplaceRepository.data;
+    },
+    get settings() {
+        return settingsRepository.data;
+    },
     editingShiftId: null,
 };
 if (workplaceLoad.notice) {
@@ -66,27 +65,22 @@ let entryMode = null;
 let shiftReviewing = false;
 let guidedStep = { element: null, index: 0 };
 let guidedNextAttempted = false;
-let allowUpdateReload = false;
-let updateRequested = false;
-let serviceWorkerRegistration = null;
-let hadServiceWorkerController = "serviceWorker" in navigator
-    && Boolean(navigator.serviceWorker.controller);
 
-let entryReturnView = "previous-shifts";
-let shiftEntryHistoryDepth = 0;
 let shiftNavSwitching = false;
 let saveIncompleteRequested = false;
 let shiftDraftPromptOpen = false;
 let nextWorkedPeriodNumber = 2;
 let reportDialogState = { currentStep: 0, capabilities: null };
 
-const navButtons = document.querySelectorAll("[data-view]");
 const formStatus = document.getElementById("form-status");
-const appUpdateDialog = document.getElementById("app-update-dialog");
-const checkForUpdatesButton = document.getElementById("check-for-updates");
-const updateCheckStatus = document.getElementById("update-check-status");
-const reloadAppButton = document.getElementById("reload-app");
-const dismissAppUpdateButton = document.getElementById("dismiss-app-update");
+const appUpdates = window.AppUpdates.create({
+    hasUnsavedChanges: () => shiftFormDirty && !hasRecoverableShiftDraft(),
+    confirmReload: () => showConfirmDialog(
+        "Reload and discard changes?",
+        "Reload now and discard your unsaved shift changes?",
+        "Reload",
+    ),
+});
 const form = document.getElementById("shift-form");
 const formTitle = document.getElementById("form-title");
 const cancelFormButton = document.getElementById("cancel-form");
@@ -150,6 +144,30 @@ const fields = {
     tipOutPaid: document.getElementById("shift-tip-out-paid"),
     tipOutReceived: document.getElementById("shift-tip-out-received"),
 };
+const appNavigation = window.AppNavigation.create({
+    beforeShow: (previousView, viewName) => {
+        if (previousView !== null && previousView !== viewName) {
+            setStatus("");
+        }
+    },
+    onViewSelected: (_previousView, viewName) => {
+        if (historyFilterDialog.open && viewName !== "previous-shifts") {
+            closeHistoryFilterDialog(false);
+        }
+    },
+    onShiftViewEntered: () => {
+        notesList.querySelectorAll(".note-input").forEach(autosizeNote);
+    },
+    onNewShiftEntered: () => {
+        if (state.editingShiftId === null) {
+            if (!entryMode) {
+                setEntryMode("guided");
+            }
+            promptToResumeShiftDraft();
+        }
+    },
+    onShiftEntryBack: handleShiftEntryBack,
+});
 
 const notesList = document.getElementById("notes-list");
 const addNoteButton = document.getElementById("add-note");
@@ -243,71 +261,6 @@ function keepFocusedFieldVisible() {
 document.addEventListener("focusin", () => window.setTimeout(keepFocusedFieldVisible, 300));
 window.visualViewport?.addEventListener("resize", keepFocusedFieldVisible);
 
-function registerServiceWorker() {
-    if (!("serviceWorker" in navigator)) {
-        return;
-    }
-
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-        if (updateRequested) {
-            allowUpdateReload = true;
-            window.location.reload();
-            return;
-        }
-        if (hadServiceWorkerController) {
-            showAppUpdateDialog();
-        }
-        hadServiceWorkerController = true;
-    });
-    window.addEventListener("online", checkForServiceWorkerUpdate);
-    document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) {
-            checkForServiceWorkerUpdate();
-        }
-    });
-
-    // The offline cache cannot hold file: URLs, so the worker only installs over http(s).
-    if (!/^https?:$/.test(window.location.protocol)) {
-        return;
-    }
-
-    navigator.serviceWorker.register("./sw.js")
-        .then((registration) => {
-            serviceWorkerRegistration = registration;
-            offerWaitingWorker(registration);
-            registration.addEventListener("updatefound", () => {
-                const installing = registration.installing;
-                if (!installing) {
-                    return;
-                }
-                installing.addEventListener("statechange", () => {
-                    if (installing.state === "installed") {
-                        offerWaitingWorker(registration);
-                    }
-                });
-            });
-        })
-        .catch((error) => {
-            console.error("Unable to register the offline app worker:", error);
-        });
-}
-
-function checkForServiceWorkerUpdate() {
-    if (!serviceWorkerRegistration) {
-        return;
-    }
-
-    serviceWorkerRegistration.update().catch((error) => {
-        console.warn("Unable to check for app updates:", error);
-    });
-}
-
-let updateCheckStatusTimer = null;
-
-updateCheckStatus.addEventListener("click", () => {
-    updateCheckStatus.textContent = "";
-});
-
 document.getElementById("edit-history-message").addEventListener("click", (event) => {
     event.currentTarget.textContent = "";
 });
@@ -315,59 +268,6 @@ document.getElementById("edit-history-message").addEventListener("click", (event
 document.getElementById("dismiss-form-errors").addEventListener("click", () => {
     document.getElementById("form-errors").hidden = true;
 });
-
-async function runManualUpdateCheck() {
-    const setResult = (message) => {
-        updateCheckStatus.textContent = message;
-        window.clearTimeout(updateCheckStatusTimer);
-        updateCheckStatusTimer = window.setTimeout(() => {
-            updateCheckStatus.textContent = "";
-        }, 6000);
-    };
-
-    if (!serviceWorkerRegistration) {
-        setResult("Updates are only available when the app is opened from its web address.");
-        return;
-    }
-    if (!navigator.onLine) {
-        setResult("You're offline. Connect to the internet and try again.");
-        return;
-    }
-
-    checkForUpdatesButton.disabled = true;
-    setResult("Checking for updates…");
-    try {
-        await serviceWorkerRegistration.update();
-        const installing = serviceWorkerRegistration.installing;
-        if (installing) {
-            await new Promise((resolve) => {
-                installing.addEventListener("statechange", () => {
-                    if (installing.state === "installed" || installing.state === "redundant") {
-                        resolve();
-                    }
-                });
-            });
-        }
-
-        if (serviceWorkerRegistration.waiting) {
-            setResult("An update is ready.");
-            showAppUpdateDialog();
-        } else {
-            setResult("Shift Ledger is up to date.");
-        }
-    } catch (error) {
-        console.warn("Unable to check for app updates:", error);
-        setResult("Couldn't check for updates. Try again later.");
-    } finally {
-        checkForUpdatesButton.disabled = false;
-    }
-}
-
-function showAppUpdateDialog() {
-    if (!appUpdateDialog.open) {
-        appUpdateDialog.showModal();
-    }
-}
 
 function showConfirmDialog(title, message, okLabel = "OK", isDangerous = false) {
     return new Promise((resolve) => {
@@ -410,51 +310,6 @@ function showConfirmDialog(title, message, okLabel = "OK", isDangerous = false) 
     });
 }
 
-// A first install has no controller, so only a replacement worker counts as an update.
-function offerWaitingWorker(registration) {
-    if (registration.waiting && navigator.serviceWorker.controller) {
-        showAppUpdateDialog();
-    }
-}
-
-function reloadForAppUpdate() {
-    if (!shiftFormDirty || hasRecoverableShiftDraft()) {
-        performReload();
-        return;
-    }
-
-    showConfirmDialog(
-        "Reload and discard changes?",
-        "Reload now and discard your unsaved shift changes?",
-        "Reload"
-    ).then((confirmed) => {
-        if (confirmed) {
-            performReload();
-        }
-    });
-}
-
-function performReload() {
-    const waitingWorker = serviceWorkerRegistration && serviceWorkerRegistration.waiting;
-    if (waitingWorker) {
-        updateRequested = true;
-        waitingWorker.postMessage({ type: "SKIP_WAITING" });
-        return;
-    }
-
-    allowUpdateReload = true;
-    window.location.reload();
-}
-
-function guardUnsavedShiftChanges(event) {
-    if (!shiftFormDirty || hasRecoverableShiftDraft() || allowUpdateReload) {
-        return;
-    }
-
-    event.preventDefault();
-    event.returnValue = "";
-}
-
 function bindEvents() {
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden && formStatusTimeout !== null && Date.now() >= formStatusExpiresAt) {
@@ -462,16 +317,7 @@ function bindEvents() {
         }
     });
 
-    navButtons.forEach((button) => {
-        button.addEventListener("click", (event) => {
-            if (button.tagName === "A") {
-                event.preventDefault();
-            }
-            showView(button.dataset.view);
-        });
-    });
-
-    window.addEventListener("popstate", handlePopState);
+    appNavigation.bind();
     form.addEventListener("submit", handleFormSubmit);
     form.addEventListener("input", (event) => {
         if (event.target.matches("[data-worked-period]")) {
@@ -531,12 +377,7 @@ function bindEvents() {
     document.getElementById("undo-edit").addEventListener("click", () => stepFormHistory(-1));
     document.getElementById("redo-edit").addEventListener("click", () => stepFormHistory(1));
     document.addEventListener("keydown", handleFormHistoryKeydown);
-    window.addEventListener("beforeunload", guardUnsavedShiftChanges);
-    reloadAppButton.addEventListener("click", reloadForAppUpdate);
-    checkForUpdatesButton.addEventListener("click", runManualUpdateCheck);
-    dismissAppUpdateButton.addEventListener("click", () => {
-        appUpdateDialog.close();
-    });
+    appUpdates.bind();
     fields.mealPeriod.addEventListener("change", updateMealPeriodFields);
     fields.mealPeriod.addEventListener("change", handleLegacyMealPeriodChange);
     document.getElementById("shift-no-sales-report").addEventListener("change", updateMealPeriodFields);
@@ -586,7 +427,7 @@ function bindEvents() {
     });
     historyFilterDialog.addEventListener("close", () => {
         openHistoryFiltersButton.setAttribute("aria-expanded", "false");
-        if (state.currentView === "previous-shifts") {
+        if (appNavigation.currentView === "previous-shifts") {
             openHistoryFiltersButton.focus();
         }
     });
@@ -943,104 +784,8 @@ function reportDialogAddReport() {
     document.getElementById("add-flexible-report").focus();
 }
 
-function showView(viewName, { historyAction = "push" } = {}) {
-    if (state.currentView !== null && state.currentView !== viewName) {
-        setStatus("");
-    }
-
-    if (historyAction !== "none"
-        && (historyAction === "replace" || state.currentView !== viewName)) {
-        const historyState = {
-            ...(window.history.state || {}),
-            [VIEW_HISTORY_KEY]: viewName,
-        };
-        if (historyAction === "replace") {
-            window.history.replaceState(historyState, "", window.location.href);
-        } else {
-            window.history.pushState(historyState, "", window.location.href);
-            shiftEntryHistoryDepth = 0;
-            if (viewName === "new-shift") {
-                // Extra entry so a back gesture steps through the entry flow instead of leaving it.
-                window.history.pushState({ ...historyState, [SHIFT_GUARD_KEY]: true }, "", window.location.href);
-                shiftEntryHistoryDepth = 2;
-            }
-        }
-    }
-
-    const previousView = state.currentView;
-    const viewChanged = previousView !== viewName;
-    if (viewName === "new-shift" && viewChanged && previousView !== null) {
-        entryReturnView = previousView;
-    }
-    state.currentView = viewName;
-    document.body.classList.toggle("is-entering-shift", viewName === "new-shift");
-    if (historyFilterDialog.open && viewName !== "previous-shifts") {
-        closeHistoryFilterDialog(false);
-    }
-
-    document.querySelectorAll(".view").forEach((section) => {
-        const visible = section.id === viewName;
-        section.classList.toggle("is-visible", visible);
-        section.classList.toggle("is-hidden", !visible);
-        section.hidden = !visible;
-    });
-
-    if (viewChanged) {
-        window.scrollTo({ top: 0, left: 0, behavior: "instant" });
-        document.title = `${VIEW_TITLES[viewName] || "Shift Ledger"} · Shift Ledger`;
-        if (previousView !== null) {
-            const heading = document.getElementById(viewName)?.querySelector("h1");
-            if (heading) {
-                heading.tabIndex = -1;
-                heading.focus({ preventScroll: true });
-            }
-        }
-    }
-
-    if (viewName === "new-shift") {
-        notesList.querySelectorAll(".note-input").forEach(autosizeNote);
-    }
-
-    const activeNav = viewName === "new-shift" ? "previous-shifts" : viewName;
-    document.querySelectorAll(".main-nav [data-view], .mobile-bottom-nav [data-view]").forEach((button) => {
-        if (button.tagName === "BUTTON") {
-            if (button.dataset.view === activeNav) {
-                button.setAttribute("aria-current", "page");
-            } else {
-                button.removeAttribute("aria-current");
-            }
-        }
-    });
-
-    if (viewChanged && viewName === "new-shift" && state.editingShiftId === null) {
-        if (!entryMode) {
-            setEntryMode("guided");
-        }
-        promptToResumeShiftDraft();
-    }
-}
-
-function handlePopState(event) {
-    const viewName = event.state?.[VIEW_HISTORY_KEY];
-    if (state.currentView === "new-shift" && viewName === "new-shift") {
-        if (!event.state[SHIFT_GUARD_KEY]) {
-            handleShiftEntryBack();
-        }
-        return;
-    }
-    if (typeof viewName === "string" && document.getElementById(viewName)?.classList.contains("view")) {
-        showView(viewName, { historyAction: "none" });
-        return;
-    }
-
-    showView("dashboard", { historyAction: "replace" });
-}
-
 // Back gesture or button inside new-shift entry: go back one stage, never silently discard.
-function handleShiftEntryBack() {
-    const stay = () => {
-        window.history.pushState({ ...(window.history.state || {}), [SHIFT_GUARD_KEY]: true }, "", window.location.href);
-    };
+function handleShiftEntryBack({ stay, leave }) {
     const editing = Boolean(getEditingShift());
     const chosen = editing ? "manual" : entryMode;
 
@@ -1066,24 +811,13 @@ function handleShiftEntryBack() {
                     return;
                 }
                 resetForm();
-                shiftEntryHistoryDepth = 0;
-                window.history.back();
+                leave();
             }
         });
         return;
     }
     resetForm();
-    shiftEntryHistoryDepth = 0;
-    window.history.back();
-}
-
-function getInitialView() {
-    const historyView = window.history.state?.[VIEW_HISTORY_KEY];
-    if (typeof historyView === "string" && document.getElementById(historyView)?.classList.contains("view")) {
-        return historyView;
-    }
-
-    return "dashboard";
+    leave();
 }
 
 function closeHistoryFilterDialog(restoreFocus = true) {
@@ -1116,13 +850,17 @@ function syncDashboardOptionControls() {
 
 function updateDashboardPreference(groupName, key, value) {
     const group = groupName === "section" ? "sections" : "stats";
-    const previousValue = state.settings.dashboard[group][key];
-    state.settings.dashboard[group][key] = value;
+    const next = {
+        ...state.settings,
+        dashboard: {
+            ...state.settings.dashboard,
+            [group]: { ...state.settings.dashboard[group], [key]: value },
+        },
+    };
 
     try {
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+        settingsRepository.save(next);
     } catch (error) {
-        state.settings.dashboard[group][key] = previousValue;
         syncDashboardOptionControls();
         console.error("Unable to save dashboard settings:", error);
         setStatus("Unable to save your dashboard settings in this browser.", true);
@@ -1134,13 +872,11 @@ function updateDashboardPreference(groupName, key, value) {
 }
 
 function updateSetting(name, value) {
-    const previousValue = state.settings[name];
-    state.settings[name] = value;
+    const next = { ...state.settings, [name]: value };
 
     try {
-        localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+        settingsRepository.save(next);
     } catch (error) {
-        state.settings[name] = previousValue;
         initializeSettings();
         console.error("Unable to save settings:", error);
         setStatus("Unable to save your settings in this browser.", true);
@@ -1178,86 +914,6 @@ function applyTheme() {
     };
     document.querySelector('meta[name="theme-color"]').content =
         themeColors[state.settings.visualStyle] || themeColors.minimalist;
-}
-
-function loadSettings() {
-    const defaults = {
-        visualStyle: "minimalist",
-        colorMode: "system",
-        weekStartsOn: "monday",
-        currency: "USD",
-        zeroDetails: "hide",
-        dashboard: {
-            sections: { totals: true, periods: true, recent: true },
-            stats: { shifts: true, hours: true, sales: true, tips: true },
-        },
-    };
-
-    try {
-        const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY));
-        if (!stored || typeof stored !== "object") {
-            return defaults;
-        }
-
-        const availableStyles = [
-            "minimalist", "material", "neo-brutalist", "cyberpunk",
-            "glassmorphism", "skeuomorphic", "high-contrast",
-        ];
-        const legacyTheme = ["system", "light", "dark", ...availableStyles].includes(stored.theme)
-            ? stored.theme
-            : null;
-        const legacyStyle = legacyTheme && availableStyles.includes(legacyTheme) && legacyTheme !== "minimalist"
-            ? legacyTheme
-            : "minimalist";
-        const legacyMode = legacyTheme === "light" || legacyTheme === "dark"
-            ? legacyTheme
-            : legacyTheme === "system" ? "system"
-                : legacyTheme ? "light" : defaults.colorMode;
-
-        const storedDashboard = stored.dashboard && typeof stored.dashboard === "object"
-            ? stored.dashboard
-            : {};
-        const storedSections = storedDashboard.sections && typeof storedDashboard.sections === "object"
-            ? storedDashboard.sections
-            : {};
-        const storedStats = storedDashboard.stats && typeof storedDashboard.stats === "object"
-            ? storedDashboard.stats
-            : {};
-
-        return {
-            visualStyle: availableStyles.includes(stored.visualStyle)
-                ? stored.visualStyle
-                : legacyStyle,
-            colorMode: ["system", "light", "dark"].includes(stored.colorMode)
-                ? stored.colorMode
-                : legacyMode,
-            weekStartsOn: ["monday", "sunday"].includes(stored.weekStartsOn)
-                ? stored.weekStartsOn
-                : defaults.weekStartsOn,
-            currency: ["USD", "CAD", "GBP", "EUR"].includes(stored.currency)
-                ? stored.currency
-                : defaults.currency,
-            zeroDetails: ["hide", "show"].includes(stored.zeroDetails)
-                ? stored.zeroDetails
-                : defaults.zeroDetails,
-            dashboard: {
-                sections: {
-                    totals: typeof storedSections.totals === "boolean" ? storedSections.totals : true,
-                    periods: typeof storedSections.periods === "boolean" ? storedSections.periods : true,
-                    recent: typeof storedSections.recent === "boolean" ? storedSections.recent : true,
-                },
-                stats: {
-                    shifts: typeof storedStats.shifts === "boolean" ? storedStats.shifts : true,
-                    hours: typeof storedStats.hours === "boolean" ? storedStats.hours : true,
-                    sales: typeof storedStats.sales === "boolean" ? storedStats.sales : true,
-                    tips: typeof storedStats.tips === "boolean" ? storedStats.tips : true,
-                },
-            },
-        };
-    } catch (error) {
-        console.error("Unable to read saved settings:", error);
-        return defaults;
-    }
 }
 
 function openShiftDetail(entry, { fromNav = false, step = 0 } = {}) {
@@ -1335,8 +991,15 @@ function handleListAction(event) {
         const entries = [...shiftList.querySelectorAll(".shift-entry")];
         const entryIndex = entries.indexOf(card.closest(".shift-entry"));
         const wasInDialog = Boolean(card.closest("dialog"));
-        state.shifts = state.shifts.filter((entry) => entry.id !== shiftId);
-        const saved = persistShifts();
+        try {
+            if (!commitShiftAction(window.ShiftDomain.deleteShift(shiftId))) {
+                return;
+            }
+        } catch (error) {
+            console.error("Unable to delete shift:", error);
+            setStatus(error.message, true);
+            return;
+        }
         renderDashboard();
         renderPreviousShifts();
         if (wasInDialog) {
@@ -1346,9 +1009,7 @@ function handleListAction(event) {
                 openShiftDetail(neighbor, { fromNav: true });
             }
         }
-        if (saved) {
-            setStatus("Shift deleted.");
-        }
+        setStatus("Shift deleted.");
         return;
     }
 
@@ -1356,12 +1017,8 @@ function handleListAction(event) {
         card.closest("dialog")?.close();
         populateForm(shift);
         formTitle.textContent = "Edit Shift";
-        showView("new-shift");
+        appNavigation.showView("new-shift");
     }
-}
-
-function createShiftId() {
-    return Date.now() + Math.random();
 }
 
 formStatus.addEventListener("click", () => setStatus(""));
@@ -1392,14 +1049,6 @@ function setStatus(message, isError = false) {
 }
 
 // Older saves stored notes as one string; newer ones store a list of notes.
-function getNotes(shift) {
-    const notes = Array.isArray(shift.notes) ? shift.notes : [shift.notes];
-    return notes
-        .filter((note) => typeof note === "string")
-        .map((note) => note.trim())
-        .filter(Boolean);
-}
-
 function setNoteRows(notes) {
     notesList.replaceChildren();
     (notes.length > 0 ? notes : [""]).forEach((note) => addNoteRow(note));
@@ -2015,7 +1664,7 @@ function saveShiftDraft() {
     };
 
     try {
-        localStorage.setItem(SHIFT_DRAFT_KEY, JSON.stringify(draft));
+        shiftDraftRepository.save(draft);
         shiftDraftSaved = true;
     } catch (error) {
         shiftDraftSaved = false;
@@ -2029,58 +1678,27 @@ function hasRecoverableShiftDraft() {
 }
 
 function readShiftDraft() {
-    let raw;
+    let saved;
     try {
-        raw = localStorage.getItem(SHIFT_DRAFT_KEY);
+        saved = shiftDraftRepository.read();
     } catch (error) {
         console.error("Unable to read saved shift draft:", error);
         setStatus("Unable to read the saved shift draft from this browser.", true);
         return null;
     }
-    if (raw === null) {
+    if (!saved) {
         return null;
     }
-
-    try {
-        const draft = JSON.parse(raw);
-        const valuesAreValid = draft?.values
-            && typeof draft.values === "object"
-            && !Array.isArray(draft.values)
-            && Object.values(draft.values).every((value) => typeof value === "string" || typeof value === "boolean");
-        const stepIsValid = draft?.step
-            && typeof draft.step === "object"
-            && typeof draft.step.id === "string"
-            && Number.isInteger(draft.step.index)
-            && draft.step.index >= 0
-            && typeof draft.step.review === "boolean";
-        if (draft?.version !== 1
-            || !["guided", "manual"].includes(draft.mode)
-            || !valuesAreValid
-            || (Object.hasOwn(draft, "workedPeriodIds")
-                && (!Array.isArray(draft.workedPeriodIds)
-                    || !draft.workedPeriodIds.every((id) => typeof id === "string" && /^worked-period-\d+$/.test(id))))
-            || !Array.isArray(draft.notes)
-            || !draft.notes.every((note) => typeof note === "string")
-            || (draft.progress && (typeof draft.progress.workplace !== "boolean" || typeof draft.progress.details !== "boolean"))
-            || (Object.hasOwn(draft, "reviewing") && typeof draft.reviewing !== "boolean")
-            || (draft.reportEntry && (!Number.isInteger(draft.reportEntry.step) || draft.reportEntry.step < 0
-                || !draft.reportEntry.values || typeof draft.reportEntry.values !== "object"
-                || Array.isArray(draft.reportEntry.values)
-                || !Object.values(draft.reportEntry.values).every((value) => typeof value === "string" || typeof value === "boolean")))
-            || !stepIsValid) {
-            throw new Error("Saved shift draft has an unsupported format.");
-        }
-        return { draft, corrupt: false };
-    } catch (error) {
-        console.error("Unable to read saved shift draft:", error);
+    if (saved.corrupt) {
+        console.error("Unable to read saved shift draft:", saved.error);
         setStatus("The saved shift draft is unreadable. You can discard it or leave it for later.", true);
-        return { draft: null, corrupt: true };
     }
+    return saved;
 }
 
 function clearShiftDraft({ quiet = false } = {}) {
     try {
-        localStorage.removeItem(SHIFT_DRAFT_KEY);
+        shiftDraftRepository.clear();
         shiftDraftSaved = false;
         return true;
     } catch (error) {
@@ -2316,16 +1934,8 @@ function dismissShiftDraft() {
     leaveShiftEntry();
 }
 
-// Leave entry via an on-screen button and drop the history entries entry pushed,
-// so a later back press doesn't land on a stale New Shift screen.
 function leaveShiftEntry() {
-    const unwind = shiftEntryHistoryDepth;
-    shiftEntryHistoryDepth = 0;
-    resetForm();
-    showView(entryReturnView, { historyAction: unwind ? "none" : "push" });
-    if (unwind) {
-        window.history.go(-unwind);
-    }
+    appNavigation.leaveEntry(resetForm);
 }
 
 function cancelShiftEntry() {
@@ -2858,33 +2468,30 @@ function handleFormSubmit(event) {
             return;
         }
 
-        if (state.editingShiftId !== null) {
-            const index = state.shifts.findIndex((entry) => entry.id === state.editingShiftId);
-            if (index >= 0) {
-                state.shifts[index] = shift;
-            }
-        } else {
-            state.shifts.push(shift);
-        }
-
         const isNewShift = state.editingShiftId === null;
-        const saved = persistShifts();
-        const draftCleared = saved && (!isNewShift || clearShiftDraft({ quiet: true }));
+        if (!isNewShift && !state.shifts.some((entry) => entry.id === state.editingShiftId)) {
+            setStatus("This shift no longer exists. Your edits have not been saved.", true);
+            return;
+        }
+        const action = isNewShift
+            ? window.ShiftDomain.addShift(shift)
+            : window.ShiftDomain.replaceShift(shift);
+        if (!commitShiftAction(action)) {
+            setStatus(shiftRepository.writeBlocked
+                ? "The shift could not be saved. Saving is disabled to protect existing data; resolve the storage problem or restore a backup."
+                : "The shift could not be saved. Your entries are still available to retry.", true);
+            return;
+        }
+        const draftCleared = !isNewShift || clearShiftDraft({ quiet: true });
         renderDashboard();
         renderPreviousShifts();
-        const successMessage = state.editingShiftId !== null ? "Shift updated." : "Shift saved.";
+        const successMessage = isNewShift ? "Shift saved." : "Shift updated.";
         resetForm(false);
-        showView("dashboard");
-        if (saved) {
-            setStatus(
-                draftCleared ? successMessage : "Shift saved, but the unfinished draft could not be cleared.",
-                !draftCleared,
-            );
-        } else {
-            setStatus(shiftStorageWriteBlocked
-                ? "The shift could not be saved. Saving is disabled to protect existing data; resolve the storage problem or restore a backup."
-                : "The shift could not be saved. Your unfinished draft remains available.", true);
-        }
+        appNavigation.showView("dashboard");
+        setStatus(
+            draftCleared ? successMessage : "Shift saved, but the unfinished draft could not be cleared.",
+            !draftCleared,
+        );
     } catch (error) {
         setStatus(error.message, true);
     }
@@ -3014,19 +2621,7 @@ function validateShift(shift, allowPartial = false) {
     if (!shift.clockIn) issues.push({ field: "clockIn", message: "Clock in is required." });
     if (!shift.clockOut) issues.push({ field: "clockOut", message: "Clock out is required." });
 
-    if (shift.clockIn && shift.clockOut && toMinutes(shift.clockOut) === toMinutes(shift.clockIn)) {
-        issues.push({
-            field: "clockOut",
-            message: "Clock out must differ from clock in; an earlier time means the next day.",
-        });
-    }
-
-    if (shift.breakStart && !shift.breakEnd) {
-        issues.push({ field: "breakEnd", message: "Break end is required when a break starts." });
-    }
-    if (shift.breakEnd && !shift.breakStart) {
-        issues.push({ field: "breakStart", message: "Break start is required when a break ends." });
-    }
+    issues.push(...validateTimePairs(shift));
     if (entryMode === "guided" && !getGuidedBreakAnswer()) {
         issues.push({ field: "hadBreak", message: "Choose whether you had a break." });
     }
@@ -3049,38 +2644,7 @@ function validateShift(shift, allowPartial = false) {
         }
     }
 
-    if (shift.breakStart && shift.breakEnd) {
-        const shiftStartMinutes = toMinutes(shift.clockIn);
-        let shiftEndMinutes = toMinutes(shift.clockOut);
-        if (shiftEndMinutes < shiftStartMinutes) {
-            shiftEndMinutes += 24 * 60;
-        }
-
-        let breakStartMinutes = toMinutes(shift.breakStart);
-        let breakEndMinutes = toMinutes(shift.breakEnd);
-        if (breakStartMinutes < shiftStartMinutes) {
-            breakStartMinutes += 24 * 60;
-        }
-        if (breakEndMinutes < shiftStartMinutes) {
-            breakEndMinutes += 24 * 60;
-        }
-        if (breakEndMinutes < breakStartMinutes) {
-            breakEndMinutes += 24 * 60;
-        }
-
-        if (breakEndMinutes <= breakStartMinutes) {
-            issues.push({ field: "breakEnd", message: "Break end must be later than break start." });
-        }
-
-        if (shift.clockIn && shift.clockOut && shiftEndMinutes > shiftStartMinutes) {
-            if (breakStartMinutes < shiftStartMinutes || breakStartMinutes >= shiftEndMinutes) {
-                issues.push({ field: "breakStart", message: "Break start must be during the shift." });
-            }
-            if (breakEndMinutes > shiftEndMinutes || breakEndMinutes <= shiftStartMinutes) {
-                issues.push({ field: "breakEnd", message: "Break end must be during the shift." });
-            }
-        }
-    }
+    issues.push(...validateBreakRange(shift));
 
     return issues;
 }
@@ -3116,59 +2680,10 @@ function isShiftIncomplete(shift) {
 }
 
 function validatePartialShiftData(shift) {
-    const issues = [];
-
-    // Only validate data that's actually provided - check for logical inconsistencies
-    
-    if (shift.clockIn && shift.clockOut && toMinutes(shift.clockOut) === toMinutes(shift.clockIn)) {
-        issues.push({
-            field: "clockOut",
-            message: "Clock out must differ from clock in; an earlier time means the next day.",
-        });
-    }
-
-    // Always enforce: if one break time is provided, both must be provided
-    if (shift.breakStart && !shift.breakEnd) {
-        issues.push({ field: "breakEnd", message: "Break end is required when a break starts." });
-    }
-    if (shift.breakEnd && !shift.breakStart) {
-        issues.push({ field: "breakStart", message: "Break start is required when a break ends." });
-    }
-
-    // Only validate break timing if all break and shift times are provided
+    const issues = validateTimePairs(shift);
     if (shift.clockIn && shift.clockOut && shift.breakStart && shift.breakEnd) {
-        const shiftStartMinutes = toMinutes(shift.clockIn);
-        let shiftEndMinutes = toMinutes(shift.clockOut);
-        if (shiftEndMinutes < shiftStartMinutes) {
-            shiftEndMinutes += 24 * 60;
-        }
-
-        let breakStartMinutes = toMinutes(shift.breakStart);
-        let breakEndMinutes = toMinutes(shift.breakEnd);
-        if (breakStartMinutes < shiftStartMinutes) {
-            breakStartMinutes += 24 * 60;
-        }
-        if (breakEndMinutes < shiftStartMinutes) {
-            breakEndMinutes += 24 * 60;
-        }
-        if (breakEndMinutes < breakStartMinutes) {
-            breakEndMinutes += 24 * 60;
-        }
-
-        if (breakEndMinutes <= breakStartMinutes) {
-            issues.push({ field: "breakEnd", message: "Break end must be later than break start." });
-        }
-
-        if (shiftEndMinutes > shiftStartMinutes) {
-            if (breakStartMinutes < shiftStartMinutes || breakStartMinutes >= shiftEndMinutes) {
-                issues.push({ field: "breakStart", message: "Break start must be during the shift." });
-            }
-            if (breakEndMinutes > shiftEndMinutes || breakEndMinutes <= shiftStartMinutes) {
-                issues.push({ field: "breakEnd", message: "Break end must be during the shift." });
-            }
-        }
+        issues.push(...validateBreakRange(shift));
     }
-
     return issues;
 }
 
@@ -3562,34 +3077,14 @@ function renderPeriodSummary(container, fromDate, toDate) {
 }
 
 function getFilteredShifts() {
-    const fromDate = filterDateFrom.value;
-    const toDate = filterDateTo.value;
-    const jobFilter = filterJobSelect.value;
-    const workplaceFilter = filterWorkplaceSelect.value;
-    const incompleteFilter = filterIncompleteSelect.value;
-    const sortMode = sortBySelect.value;
-
-    return state.shifts
-        .filter((shift) => (!fromDate || shift.date >= fromDate)
-            && (!toDate || shift.date <= toDate)
-            && (workplaceFilter === "all" || shift.workplaceId === workplaceFilter)
-            && (jobFilter === "all" || shift.job === jobFilter)
-            && (incompleteFilter === "all" 
-                || (incompleteFilter === "incomplete" && shift.isIncomplete)
-                || (incompleteFilter === "complete" && !shift.isIncomplete)))
-        .sort((a, b) => {
-            switch (sortMode) {
-                case "date-asc":
-                    return a.date.localeCompare(b.date);
-                case "sales-desc":
-                    return getSalesTotal(b) - getSalesTotal(a);
-                case "tips-desc":
-                    return getNetTips(b) - getNetTips(a);
-                case "date-desc":
-                default:
-                    return b.date.localeCompare(a.date);
-            }
-        });
+    return window.ShiftHistory.getFilteredShifts(state.shifts, {
+        fromDate: filterDateFrom.value,
+        toDate: filterDateTo.value,
+        job: filterJobSelect.value,
+        workplace: filterWorkplaceSelect.value,
+        incomplete: filterIncompleteSelect.value,
+        sortBy: sortBySelect.value,
+    });
 }
 
 function clearHistoryFilters() {
@@ -3763,19 +3258,30 @@ function getCsvExportFilename(shifts) {
 }
 
 function exportBackup() {
-    const backup = {
-        format: "shift-ledger-backup",
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        shifts: state.shifts,
-        workplaces: state.workplaces.workplaces,
-    };
+    let content;
+    try {
+        content = window.ShiftBackup.serializeBackup({
+            shifts: state.shifts,
+            workplaces: state.workplaces.workplaces,
+            includeWorkplaces: !workplaceRepository.writeBlocked,
+            exportedAt: new Date().toISOString(),
+            preserveRawShifts: shiftRepository.hasUnsafeNumbers,
+            rawShifts: shiftRepository.hasUnsafeNumbers ? shiftRepository.readRaw() : undefined,
+        });
+    } catch (error) {
+        console.error("Unable to export original shift data:", error);
+        setStatus("Unable to export the original saved shifts. They have not been changed.", true);
+        return;
+    }
     downloadFile(
-        JSON.stringify(backup, null, 2),
+        content,
         `shift-ledger-backup-${toLocalDateString(new Date())}.json`,
         "application/json"
     );
-    setStatus(`Backup downloaded with ${state.shifts.length} ${state.shifts.length === 1 ? "shift" : "shifts"}.`);
+    const workplaceWarning = workplaceRepository.writeBlocked
+        ? " Saved workplaces are unavailable and were not included."
+        : "";
+    setStatus(`Backup downloaded with ${state.shifts.length} ${state.shifts.length === 1 ? "shift" : "shifts"}.${workplaceWarning}`, workplaceRepository.writeBlocked);
 }
 
 async function importBackup(event) {
@@ -3786,29 +3292,24 @@ async function importBackup(event) {
     }
 
     try {
-        const parsed = JSON.parse(await file.text());
-        const records = Array.isArray(parsed) ? parsed : parsed?.shifts;
-        if (!Array.isArray(records)) {
-            throw new Error("This file is not a Shift Ledger backup.");
-        }
-
-        const importedShifts = dedupeShiftIds(records.map(normalizeImportedShift));
-        let importedWorkplaces = null;
-        if (!Array.isArray(parsed) && parsed.workplaces !== undefined) {
-            try {
-                importedWorkplaces = window.Workplaces.normalizeData({
-                    version: 1,
-                    setupDismissed: true,
-                    workplaces: parsed.workplaces,
-                });
-            } catch (error) {
-                throw new Error("This backup has invalid workplace data.");
-            }
-        }
+        const { action, shifts: importedShifts, workplaces: importedWorkplaces } = window.ShiftBackup.parseBackup(
+            await file.text(),
+            {
+                hasUnsafeNumbers: hasUnsafeJsonNumbers,
+                normalizeShift: normalizeImportedShift,
+                dedupeShiftIds,
+                createReplaceAction: window.ShiftDomain.replaceShifts,
+                proposeShifts: (action) => shiftRepository.propose(action),
+                normalizeWorkplaces: window.Workplaces.normalizeData,
+            },
+        );
         const workplaceNote = importedWorkplaces ? " and its workplaces" : "";
+        const protectedWorkplaceNote = importedWorkplaces && workplaceRepository.writeBlocked
+            ? " Your protected saved workplaces will also be replaced."
+            : "";
         const confirmed = await showConfirmDialog(
             "Replace your shifts?",
-            `Replace your ${state.shifts.length} saved shifts with ${importedShifts.length} shifts${workplaceNote} from this backup?`,
+            `Replace your ${state.shifts.length} saved shifts with ${importedShifts.length} shifts${workplaceNote} from this backup?${protectedWorkplaceNote}`,
             "Restore from backup",
             false
         );
@@ -3816,294 +3317,44 @@ async function importBackup(event) {
             return;
         }
 
-        const previousWorkplaces = localStorage.getItem(window.Workplaces.STORAGE_KEY);
+        let restoreResult;
         try {
-            if (importedWorkplaces) {
-                window.Workplaces.save(localStorage, importedWorkplaces);
-            }
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(importedShifts));
+            restoreResult = window.ShiftBackup.restoreBackup({
+                shifts: importedShifts,
+                workplaces: importedWorkplaces,
+                workplacesWriteBlocked: workplaceRepository.writeBlocked,
+                storage: localStorage,
+                workplaceStorageKey: window.Workplaces.STORAGE_KEY,
+                workplaceRecoveryKey: window.Workplaces.RECOVERY_KEY,
+                saveWorkplaces: window.Workplaces.save,
+                persistShifts: () => {
+                    shiftRepository.persist(action);
+                },
+            });
         } catch (error) {
-            console.error("Unable to store restored shifts:", error);
-            try {
-                if (importedWorkplaces) {
-                    if (previousWorkplaces === null) {
-                        localStorage.removeItem(window.Workplaces.STORAGE_KEY);
-                    } else {
-                        localStorage.setItem(window.Workplaces.STORAGE_KEY, previousWorkplaces);
-                    }
-                }
-            } catch (rollbackError) {
-                console.error("Unable to roll back workplaces:", rollbackError);
+            if (typeof error.workplacesWriteBlocked === "boolean") {
+                workplaceRepository.setWriteBlocked(error.workplacesWriteBlocked);
             }
-            throw new Error("Unable to restore: browser storage is full or unavailable. Your existing shifts were not changed.");
+            throw error;
         }
-        state.shifts = importedShifts;
-        shiftStorageWriteBlocked = false;
+        shiftRepository.clearWriteProtection();
+        workplaceRepository.setWriteBlocked(restoreResult.workplacesWriteBlocked);
         if (importedWorkplaces) {
-            state.workplaces = importedWorkplaces;
+            workplaceRepository.publishRestored(importedWorkplaces);
             renderWorkplaces();
         }
         renderDashboard();
         renderPreviousShifts();
-        setStatus(`Restored ${importedShifts.length} ${importedShifts.length === 1 ? "shift" : "shifts"}.`);
+        const workplaceWarning = workplaceRepository.writeBlocked
+            ? " Saved workplaces remain unavailable and protected."
+            : "";
+        setStatus(`Restored ${importedShifts.length} ${importedShifts.length === 1 ? "shift" : "shifts"}.${workplaceWarning}`, workplaceRepository.writeBlocked);
     } catch (error) {
         console.error("Unable to restore backup:", error);
         setStatus(error instanceof SyntaxError ? "The selected backup is not valid JSON." : error.message, true);
     } finally {
         fileInput.value = "";
     }
-}
-
-function convertLegacyReports(reports) {
-    const bothParts = Boolean(reports.lunch && reports.dinner);
-    return [["lunch", "Lunch"], ["dinner", "Dinner"], ["whole", "Whole shift"]]
-        .flatMap(([period, label], index) => {
-            const report = reports[period];
-            if (!report) return [];
-            const coverage = period !== "whole" ? "part" : bothParts ? "reference" : "whole";
-            return [{
-                ...report,
-                id: `generic-${index + 1}`,
-                label,
-                coverage,
-                ...(coverage === "whole" ? { strictWhole: true } : {}),
-            }];
-        });
-}
-
-function createSingleFlexibleReport(shift, existing = null, source = shift, capabilities = null) {
-    const report = {
-        id: existing?.id || "generic-1",
-        label: existing?.label || (shift.mealPeriod === "Other" ? shift.shiftLabel || "Other" : shift.mealPeriod || "Shift"),
-        coverage: existing?.coverage || "whole",
-    };
-    if (existing?.strictWhole === true || !existing) {
-        report.strictWhole = true;
-    }
-    const noSales = shift.noReport === true || shift.noSales === true;
-    const noTips = shift.noReport === true || shift.noTips === true;
-    reportAmountFields.forEach((field) => {
-        const missingReport = salesAmountFields.includes(field) ? noSales : noTips;
-        if (existing && capabilities && !capabilityForField(field, capabilities)) {
-            if (Object.hasOwn(existing, field)) {
-                report[field] = existing[field];
-            }
-            return;
-        }
-        if (existing && missingReport) {
-            if (Object.hasOwn(existing, field)) {
-                report[field] = existing[field];
-            }
-            return;
-        }
-        if (Object.hasOwn(source, field) && Object.hasOwn(shift, field)) {
-            report[field] = shift[field];
-        }
-    });
-    if (noSales) {
-        report.noSales = true;
-    }
-    if (noTips) {
-        report.noTips = true;
-    }
-    return report;
-}
-
-function normalizeImportedShift(shift, index) {
-    if (!shift || typeof shift !== "object" || Array.isArray(shift)
-        || typeof shift.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(shift.date)) {
-        throw new Error(`Backup shift ${index + 1} is missing a valid date.`);
-    }
-    if (Object.hasOwn(shift, "workedPeriods")
-        && (!Array.isArray(shift.workedPeriods)
-            || !shift.workedPeriods.every((label) => typeof label === "string" && label.trim()))) {
-        throw new Error(`Backup shift ${index + 1} has invalid worked periods.`);
-    }
-
-    // For backward compatibility: old backups require these fields
-    // New backups might have incomplete shifts (date only)
-    const isFromOldBackup = !Object.hasOwn(shift, "isIncomplete");
-    const isIncomplete = !isFromOldBackup && shift.isIncomplete === true;
-
-    if (isFromOldBackup) {
-        // Old backup - strict validation
-        if (!MEAL_PERIODS.includes(shift.mealPeriod) || typeof shift.job !== "string"
-            || !TIME_PATTERN.test(shift.clockIn) || !TIME_PATTERN.test(shift.clockOut)) {
-            throw new Error(`Backup shift ${index + 1} is missing valid required fields.`);
-        }
-    }
-    // New backup with partial shift - only validate what's provided
-    // mealPeriod, job, clockIn, clockOut are all optional for incomplete shifts
-
-    for (const field of ["breakStart", "breakEnd"]) {
-        if (shift[field] !== undefined && shift[field] !== "" && !TIME_PATTERN.test(shift[field])) {
-            throw new Error(`Backup shift ${index + 1} has an invalid ${field} time.`);
-        }
-        if (shift.shiftLabel !== undefined && typeof shift.shiftLabel !== "string") {
-            throw new Error(`Backup shift ${index + 1} has an invalid shift label.`);
-        }
-    }
-
-    const amountFields = reportAmountFields;
-    const normalized = {
-        ...shift,
-        id: typeof shift.id === "number" && Number.isFinite(shift.id) ? shift.id : createShiftId(),
-    };
-    amountFields.forEach((field) => {
-        if (!Object.hasOwn(shift, field)) {
-            normalized[field] = 0;
-            return;
-        }
-        if (shift[field] === "") {
-            normalized[field] = "";
-            return;
-        }
-        const amount = Number(shift[field] ?? 0);
-        if (!Number.isFinite(amount) || amount < 0) {
-            throw new Error(`Backup shift ${index + 1} has an invalid ${field} amount.`);
-        }
-        normalized[field] = amount;
-    });
-
-    if (Object.hasOwn(shift, "reports")) {
-        if (Array.isArray(shift.reports)) {
-            const ids = new Set();
-            let wholeCount = 0;
-            normalized.reports = shift.reports.map((report) => {
-                if (!report || typeof report !== "object" || Array.isArray(report)
-                    || typeof report.id !== "string" || !/^generic-\d+(?:\.\d+)?$/.test(report.id)
-                    || ids.has(report.id) || typeof report.label !== "string"
-                    || !["part", "whole", "reference"].includes(report.coverage)
-                    || (report.strictWhole !== undefined && typeof report.strictWhole !== "boolean")
-                    || (report.afterWhole !== undefined && typeof report.afterWhole !== "boolean")
-                    || (report.afterWhole === true && report.coverage !== "part")
-                    || (report.strictWhole === true && report.coverage !== "whole")) {
-                    throw new Error(`Backup shift ${index + 1} has invalid flexible report data.`);
-                }
-                ids.add(report.id);
-                if (report.coverage === "whole") wholeCount += 1;
-                const normalizedReport = { id: report.id, label: report.label, coverage: report.coverage };
-                if (report.strictWhole === true) normalizedReport.strictWhole = true;
-                if (report.afterWhole === true) normalizedReport.afterWhole = true;
-                reportAmountFields.forEach((field) => {
-                    if (!Object.hasOwn(report, field)) {
-                        return;
-                    }
-                    if (report[field] === "") {
-                        normalizedReport[field] = "";
-                        return;
-                    }
-                    const amount = Number(report[field] ?? 0);
-                    if (!Number.isFinite(amount) || amount < 0) {
-                        throw new Error(`Backup shift ${index + 1} has an invalid report ${field} amount.`);
-                    }
-                    normalizedReport[field] = amount;
-                });
-                if (report.noSales === true) normalizedReport.noSales = true;
-                if (report.noTips === true) normalizedReport.noTips = true;
-                return normalizedReport;
-            });
-            if (wholeCount > 1) {
-                throw new Error(`Backup shift ${index + 1} has multiple whole-shift reports.`);
-            }
-        } else {
-            if (!shift.reports || typeof shift.reports !== "object") {
-                throw new Error(`Backup shift ${index + 1} has invalid report data.`);
-            }
-            const reports = {};
-            for (const [period, report] of Object.entries(shift.reports)) {
-                if (!["lunch", "dinner", "whole"].includes(period)) {
-                    throw new Error(`Backup shift ${index + 1} has an unknown report period.`);
-                }
-                if (report === null) {
-                    reports[period] = null;
-                    continue;
-                }
-                if (!report || typeof report !== "object" || Array.isArray(report)) {
-                    throw new Error(`Backup shift ${index + 1} has invalid ${period} report data.`);
-                }
-                const normalizedReport = {};
-                reportAmountFields.forEach((field) => {
-                    if (!Object.hasOwn(report, field)) {
-                        return;
-                    }
-                    if (report[field] === "") {
-                        normalizedReport[field] = "";
-                        return;
-                    }
-                    const amount = Number(report[field] ?? 0);
-                    if (!Number.isFinite(amount) || amount < 0) {
-                        throw new Error(`Backup shift ${index + 1} has an invalid ${period} ${field} amount.`);
-                    }
-                    normalizedReport[field] = amount;
-                });
-                if (report.noSales === true) {
-                    normalizedReport.noSales = true;
-                }
-                if (report.noTips === true) {
-                    normalizedReport.noTips = true;
-                }
-                reports[period] = normalizedReport;
-            }
-            normalized.reports = convertLegacyReports(reports);
-        }
-    }
-
-    normalized.notes = getNotes(shift);
-
-    ["workplaceId", "roleId"].forEach((field) => {
-        if (typeof shift[field] !== "string" || !shift[field]) {
-            delete normalized[field];
-        }
-    });
-
-    const single = shift.mealPeriod !== "Double";
-    if (Array.isArray(normalized.reports)) {
-        const reportsForTotals = { ...normalized };
-        delete reportsForTotals.noReport;
-        delete reportsForTotals.noSales;
-        delete reportsForTotals.noTips;
-        const hasSales = hasSalesReport(reportsForTotals);
-        const hasTips = hasTipReport(reportsForTotals);
-        const breakdown = getFinancialBreakdown(reportsForTotals);
-        reportAmountFields.forEach((field) => {
-            normalized[field] = breakdown[field];
-        });
-        delete normalized.noReport;
-        delete normalized.noSales;
-        delete normalized.noTips;
-        if (!hasSales && !hasTips) normalized.noReport = true;
-        else if (!hasSales) normalized.noSales = true;
-        else if (!hasTips) normalized.noTips = true;
-    }
-    const noSales = single && (shift.noReport === true || shift.noSales === true);
-    const noTips = single && (shift.noReport === true || shift.noTips === true);
-    if (!Array.isArray(normalized.reports)) {
-        delete normalized.noReport;
-        delete normalized.noSales;
-        delete normalized.noTips;
-        if (noSales && noTips) {
-            normalized.noReport = true;
-        } else if (noSales) {
-            normalized.noSales = true;
-        } else if (noTips) {
-            normalized.noTips = true;
-        }
-        salesAmountFields.filter(() => noSales).concat(tipAmountFields.filter(() => noTips)).forEach((field) => {
-            if (normalized[field] !== "") {
-                normalized[field] = 0;
-            }
-        });
-    }
-
-    if (normalized.mealPeriod === "Double" && !Object.hasOwn(normalized, "reports")) {
-        normalized.reports = convertLegacyReports({ whole: Object.fromEntries(
-            reportAmountFields.map((field) => [field, normalized[field]])
-        ) });
-    } else if (single && !Array.isArray(normalized.reports)) {
-        normalized.reports = [createSingleFlexibleReport(normalized, null, shift)];
-    }
-    return normalized;
 }
 
 function showFieldError(input, errorElement, message) {
@@ -4117,8 +3368,12 @@ function showFieldError(input, errorElement, message) {
 }
 
 function persistWorkplaces(data, { quiet = false } = {}) {
+    if (workplaceRepository.writeBlocked) {
+        setStatus("Workplace changes are disabled to protect saved data. Restore a compatible backup containing workplaces first.", true);
+        return false;
+    }
     try {
-        window.Workplaces.save(localStorage, data);
+        workplaceRepository.save(data);
         return true;
     } catch (error) {
         console.error("Unable to save workplaces:", error);
@@ -4138,7 +3393,6 @@ function commitWorkplaces(change) {
     if (!persistWorkplaces(draft)) {
         return { failed: true };
     }
-    state.workplaces = draft;
     return result;
 }
 
@@ -4742,6 +3996,10 @@ function openWorkplaceSetup(options) {
     if (setupDialog.open) {
         return;
     }
+    if (workplaceRepository.writeBlocked) {
+        setStatus("Workplace changes are disabled to protect saved data. Restore a compatible backup containing workplaces first.", true);
+        return;
+    }
     const firstRun = options?.firstRun === true;
     setupFirstRun = firstRun;
     setupReturnToShift = options?.returnToShift === true;
@@ -4897,9 +4155,7 @@ function handleSetupClose() {
     }
     const draft = structuredClone(state.workplaces);
     draft.setupDismissed = true;
-    if (persistWorkplaces(draft, { quiet: true })) {
-        state.workplaces = draft;
-    }
+    persistWorkplaces(draft, { quiet: true });
 }
 
 function handleSetupSubmit(event) {
@@ -4958,7 +4214,6 @@ function handleSetupSubmit(event) {
     if (!persistWorkplaces(draft)) {
         return;
     }
-    state.workplaces = draft;
     setupSaved = true;
 
     let linkedCount = 0;
@@ -4967,21 +4222,23 @@ function handleSetupSubmit(event) {
         // Link existing shifts only after keeping an untouched copy of the originals.
         const { shifts: linked, changed } = window.Workplaces.linkShifts(state.shifts, workplace);
         if (changed > 0) {
-            try {
-                localStorage.setItem(PRE_WORKPLACES_KEY, localStorage.getItem(STORAGE_KEY) ?? "[]");
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(linked));
-                state.shifts = linked;
-                linkedCount = changed;
-            } catch (error) {
-                console.error("Unable to link saved shifts to the new workplace:", error);
+            if (shiftRepository.writeBlocked) {
                 linkProblem = true;
+            } else {
+                try {
+                    workplaceShiftLinking.persistLinkedShifts(linked);
+                    linkedCount = changed;
+                } catch (error) {
+                    console.error("Unable to link saved shifts to the new workplace:", error);
+                    linkProblem = true;
+                }
             }
         }
     }
 
     setupDialog.close();
     renderWorkplaces(returnToShift ? null : "h3");
-    if (returnToShift && state.currentView === "new-shift") {
+    if (returnToShift && appNavigation.currentView === "new-shift") {
         fields.workplace.value = workplace.id;
         fields.workplace.dataset.previousValue = workplace.id;
         renderRoleOptions();
@@ -5020,8 +4277,8 @@ function clearAllShifts() {
         }
 
         try {
-            localStorage.removeItem(STORAGE_KEY);
-            state.shifts = [];
+            shiftRepository.persist(window.ShiftDomain.replaceShifts([]), () => shiftStorage.delete(STORAGE_KEY));
+            shiftRepository.clearWriteProtection();
             renderDashboard();
             renderPreviousShifts();
             setStatus("All shifts have been deleted.");
@@ -5066,98 +4323,28 @@ function toLocalDateString(date) {
     return `${year}-${month}-${day}`;
 }
 
-function persistShifts() {
-    if (shiftStorageWriteBlocked) {
+function commitShiftAction(action) {
+    if (shiftRepository.writeBlocked) {
         setStatus("Shifts cannot be saved until the storage problem is resolved or a backup is restored.", true);
         return false;
     }
+    let writeFailed = false;
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.shifts));
-        return true;
+        shiftRepository.persist(action, (shifts) => {
+            try {
+                shiftStorage.write(STORAGE_KEY, shifts);
+            } catch (error) {
+                writeFailed = true;
+                throw error;
+            }
+        });
     } catch (error) {
+        if (!writeFailed) throw error;
         console.error("Unable to save shifts:", error);
         setStatus("Unable to save locally. Your browser storage may be full.", true);
         return false;
     }
-}
-
-function dedupeShiftIds(shifts) {
-    const seen = new Set();
-    return shifts.map((shift) => {
-        let id = shift.id;
-        while (seen.has(id)) {
-            id = createShiftId();
-        }
-        seen.add(id);
-        return id === shift.id ? shift : { ...shift, id };
-    });
-}
-
-function preserveRecovery(raw) {
-    try {
-        localStorage.setItem(RECOVERY_KEY, raw);
-        return true;
-    } catch (error) {
-        console.error("Unable to preserve unreadable shift data:", error);
-        return false;
-    }
-}
-
-function loadShifts() {
-    let raw = null;
-    try {
-        raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) {
-            return [];
-        }
-
-        const parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) {
-            throw new Error("Stored shifts are not a list.");
-        }
-
-        const valid = [];
-        parsed.forEach((record, index) => {
-            try {
-                valid.push(normalizeImportedShift(record, index));
-            } catch (error) {
-                console.error("Skipping invalid stored shift:", error);
-            }
-        });
-        const skipped = parsed.length - valid.length;
-        if (skipped > 0) {
-            const kept = preserveRecovery(raw);
-            shiftStorageWriteBlocked = true;
-            loadNotice = `${skipped} saved ${skipped === 1 ? "shift was" : "shifts were"} unreadable and skipped. Saving is disabled to protect the original data.${kept ? " A copy was kept in this browser." : ""}`;
-        }
-        const shifts = dedupeShiftIds(valid);
-        const needsMigration = parsed.some((record) => record && typeof record === "object"
-            && !Array.isArray(record.reports));
-        if (needsMigration && skipped === 0) {
-            try {
-                let backupKey = PRE_FLEXIBLE_REPORTS_KEY;
-                let suffix = 2;
-                while (localStorage.getItem(backupKey) !== null && localStorage.getItem(backupKey) !== raw) {
-                    backupKey = `${PRE_FLEXIBLE_REPORTS_KEY}-${suffix++}`;
-                }
-                if (localStorage.getItem(backupKey) === null) {
-                    localStorage.setItem(backupKey, raw);
-                }
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(shifts));
-            } catch (error) {
-                console.error("Unable to save converted reports:", error);
-                shiftStorageWriteBlocked = true;
-                loadNotice = "Reports were converted for this session, but could not be saved. Saving is disabled to protect your original data.";
-            }
-        }
-        return shifts;
-    } catch (error) {
-        console.error("Unable to read stored shifts:", error);
-        shiftStorageWriteBlocked = true;
-        const kept = raw ? preserveRecovery(raw) : false;
-        loadNotice = `Saved shifts could not be read. Saving is disabled to protect the original data.${kept ? " A copy was kept in this browser." : ""}`;
-        return [];
-    }
+    return true;
 }
 
 function formatDuration(totalMinutes) {
@@ -5515,22 +4702,6 @@ function updateFlexibleReportSummary() {
 function selectedRoleCapabilities() {
     const role = findRole(fields.role.value)?.role;
     return window.Workplaces.getRoleCapabilities(role);
-}
-
-function capabilityForField(field, capabilities) {
-    if (salesAmountFields.includes(field)) {
-        return capabilities.tracksSales;
-    }
-    if (["ccTips", "cashTips", "autoGratuity"].includes(field)) {
-        return capabilities.receivesTips;
-    }
-    if (field === "tipsPaidOut") {
-        return capabilities.tipsOut;
-    }
-    if (field === "tipOutReceived") {
-        return capabilities.receivesTipOut;
-    }
-    return true;
 }
 
 function updateShiftLabelSuggestions() {
@@ -5896,7 +5067,7 @@ initializeSettings();
 renderWorkplaces();
 renderDashboard();
 renderPreviousShifts();
-showView(getInitialView(), { historyAction: "replace" });
+appNavigation.showView(appNavigation.getInitialView(), { historyAction: "replace" });
 document.documentElement.classList.remove("is-booting");
 if (loadNotice) {
     setStatus(loadNotice, true);
@@ -5904,4 +5075,4 @@ if (loadNotice) {
 if (!workplaceLoad.exists) {
     openWorkplaceSetup({ firstRun: true });
 }
-registerServiceWorker();
+appUpdates.register();

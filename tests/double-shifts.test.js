@@ -326,8 +326,8 @@ describe("Legacy double-report migration", () => {
             return original.call(this, key, value);
         };
         try {
-            harness.win.eval("loadShifts()");
-            expect(harness.win.eval("shiftStorageWriteBlocked")).toBe(true);
+            harness.win.eval("shiftRepository.reload()");
+            expect(harness.win.eval("shiftRepository.writeBlocked")).toBe(true);
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
         } finally {
             storage.setItem = original;
@@ -418,6 +418,8 @@ describe("Legacy double-report migration", () => {
             expect(harness.element("#form-status").textContent).toContain("Saving is disabled");
             harness.saveShift();
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
+            expect(harness.element("#summary-total-shifts").textContent).toBe("1");
+            expect(harness.element("#shift-review").hidden).toBe(false);
         });
     });
 
@@ -426,7 +428,7 @@ describe("Legacy double-report migration", () => {
         const raw = JSON.stringify([makeShift({ mealPeriod: "Double", reports: { lunch: { foodSales: 7 } } })]);
         localStorage.setItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY, oldBackup);
         localStorage.setItem(SHIFT_STORAGE_KEY, raw);
-        harness.win.eval("loadShifts()");
+        harness.win.eval("shiftRepository.reload()");
         expect(localStorage.getItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY)).toBe(oldBackup);
         expect(localStorage.getItem(`${PRE_FLEXIBLE_REPORTS_STORAGE_KEY}-2`)).toBe(raw);
         expect(JSON.parse(localStorage.getItem(SHIFT_STORAGE_KEY))[0].reports[0].foodSales).toBe(7);
@@ -444,8 +446,8 @@ describe("Legacy double-report migration", () => {
             return original.call(this, key, value);
         };
         try {
-            harness.win.eval("loadShifts()");
-            expect(harness.win.eval("shiftStorageWriteBlocked")).toBe(true);
+            harness.win.eval("shiftRepository.reload()");
+            expect(harness.win.eval("shiftRepository.writeBlocked")).toBe(true);
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
             expect(localStorage.getItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY)).toBeNull();
         } finally {
@@ -465,8 +467,8 @@ describe("Legacy double-report migration", () => {
             return original.call(this, key, value);
         };
         try {
-            harness.win.eval("loadShifts()");
-            expect(harness.win.eval("shiftStorageWriteBlocked")).toBe(true);
+            harness.win.eval("shiftRepository.reload()");
+            expect(harness.win.eval("shiftRepository.writeBlocked")).toBe(true);
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
             expect(localStorage.getItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY)).toBe(raw);
         } finally {

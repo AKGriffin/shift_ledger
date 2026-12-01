@@ -10,7 +10,7 @@ Open `index.html` in a modern browser, or serve the project directory with any s
 
 The app is installable and can load its app shell offline after its first successful visit. To use PWA features, serve it from `localhost` during development or deploy it over HTTPS; opening the HTML file directly does not enable service workers. Use your browser's Install app / Add to Home Screen command when available.
 
-The service worker caches the app shell and static assets. When deploying an update, increment `SHIFT_LEDGER_VERSION` in `assets/js/app-version.js` so installed copies replace their old cached assets. The app checks for updates when it returns online or to the foreground and offers a manual reload when one is ready. Unsaved shift-form changes trigger a confirmation before reloading or leaving the page.
+The service worker caches the app shell and static assets, including the standalone refactor modules and their dependencies. When deploying an update, increment `SHIFT_LEDGER_VERSION` in `assets/js/app-version.js` so installed copies replace their old cached assets. The app checks for updates when it returns online or to the foreground and offers a manual reload when one is ready. Unsaved shift-form changes trigger a confirmation before reloading or leaving the page.
 
 ## Features
 
@@ -34,7 +34,7 @@ The service worker caches the app shell and static assets. When deploying an upd
 - The Shifts page lists saved shifts (filter by workplace and job; cards show the role and workplace; the CSV export has a Workplace column) and has a New shift button. Entering a shift opens a full-page form without the app navigation, and a Paystubs tab is a placeholder for a future feature.
 - New shifts open directly into guided entry. You can skip questions with Next; after the last question, a valid shift opens the preview, while missing or invalid information opens the full Edit form with errors. Preview also offers Edit before saving. The Reports question lets you add reports through a step-by-step flow or continue with none; each report's coverage determines how it is counted. Worked-period labels are independent of reports. Guided progress and an unfinished report are saved locally as a draft. Back on the first question leaves entry, and Cancel confirms before discarding the draft. Saved shifts open directly in Edit. The role selector appears after choosing a workplace with active roles; the last-used workplace and a single active role can be preselected. Choosing a role can prefill empty fields from its template without overwriting entered values. Role capabilities hide unused sales and tip inputs; new hidden fields save empty, while editing preserves historical amounts and report flags.
 - Add a workplace or role directly from the shift form; creation returns to the unfinished shift with the new item selected and preserves the values you've already entered
-- Import or download a complete JSON data backup, including your workplaces, roles, and optional hourly wages (older backups still restore and leave your workplaces alone)
+- Import or download a JSON data backup, including your workplaces, roles, and optional hourly wages when readable (older backups still restore and leave your workplaces alone)
 
 ## Project direction
 
@@ -42,11 +42,59 @@ See [ROADMAP.md](./ROADMAP.md) for planned improvements and the longer-term dire
 
 ## Tests
 
-Serve the project directory with a static web server, then open `/tests/` in the browser. The browser test page checks shared shift calculations and runs focused app workflows for validation, saving, editing, doubles reporting, filtering, settings, and deleting shifts. It reports the pass/fail summary on the page and in the console. App workflow tests use a hidden iframe and restore the browser's existing shift data and settings afterward.
+Serve the project directory with a static web server, then open `/tests/` in the browser. Use a separate browser profile or a different localhost port from your normal app: workflow tests temporarily replace local storage and an interrupted run may not restore it. Do not run two browser test pages on the same origin at once. The browser test page runs focused app workflows for validation, saving, editing, doubles reporting, filtering, settings, deleting shifts, and offline behavior. It reports the pass/fail summary on the page and in the console. App workflow tests use a hidden iframe and restore the browser's existing shift data and settings afterward when the run finishes normally.
+
+Headless calculation and foundation tests use Node's built-in test runner (Node 22.7 or newer), without third-party packages:
+
+```powershell
+node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js
+```
+
+These tests cover shift calculations, time-validation, shift-history filtering and sorting, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
+
+## Refactor foundation
+
+The store accepts an initial JSON-compatible state and a reducer, and updates through `dispatch`, `dispatchPersisted`, or a staged transaction. Reducers return the current snapshot for a no-op, or a new state for a change; rejected actions must throw before returning. State snapshots are copied and deeply frozen. `undo()` and `redo()` from `assets/js/actions.js` restore whole-state snapshots, with a default history limit of 100; this is not a replacement for the app's form-specific undo. Subscribers run after a state change, cannot dispatch recursively, and errors are reported without rolling back a committed change. The live app uses the synchronous local-storage backend shared with the async adapter for shift writes; see [storage adapters](./assets/js/storage/README.md) for the persistence contract and remaining boundaries.
+
+The store, JSON snapshot, and local-storage implementations are shared by ES module facades and classic scripts. The app uses a shift-only store with history disabled; workplaces, settings, and form state remain separate.
+
+Settings loading and legacy normalization live in `assets/js/settings.js`. Settings changes are persisted before they replace in-memory values; failed writes restore the visible controls.
+
+The app's `assets/js/app-data.js` repositories own settings and workplace snapshots. Writes finish before the repository publishes new values; workplace recovery protection and restore publication live in that boundary. The repositories currently wrap synchronous `localStorage` APIs.
+
+Shift loading, migration backup, and recovery orchestration live in `assets/js/shift-loading.js`. `assets/js/shift-repository.js` owns the live shift snapshot, store creation, write protection, and persistence-before-publish transactions. It accepts a synchronous backend and an optional per-operation writer for coordinated multi-key changes. The app and loader share normalization and ID deduplication rules in `assets/js/shift-normalization.js`; Node tests exercise those same rules. Raw storage reads and backup writes preserve original bytes.
+
+The `assets/js/shift-draft-repository.js` module owns draft storage and format validation. The app retains form serialization, restoration, and user-facing recovery messages.
+
+Backup serialization, validation, and multi-key restore/rollback live in `assets/js/backup.js`. The UI retains file selection, restore confirmation, and status messages; the shared module preserves original unsafe shift bytes and unreadable workplace data, and only publishes a restore after storage succeeds.
+
+The `assets/js/workplace-shift-linking.js` module coordinates the first-run shift backup and linked-shift write. It preserves the original raw shift bytes before asking the shift repository to publish the linked records.
+
+The `assets/js/app-updates.js` module owns service-worker registration, update checks, update prompts, and reload guards. The app supplies its unsaved-shift state and confirmation dialog.
+
+The `assets/js/app-navigation.js` module owns view rendering, browser history, and guarded shift-entry back navigation. The app supplies callbacks for view-specific UI behavior and form-level back decisions.
+
+The `assets/js/shift-history.js` module owns pure shift filtering and sorting for the history list. The UI retains filter controls, validation messaging, and card rendering.
+
+The shared `shiftReducer` handles `addShift`, `replaceShift`, `deleteShift`, and whole-list `replaceShifts` actions against a `shifts` array using the current numeric IDs and date format. The live shift repository stages these actions for saves, deletes, backup restore, bulk deletion, and workplace linking, persisting each proposed list before publishing it. Restore and linking keep their existing multi-key backup and rollback safeguards. The shared domain runs as a classic script as well as through ES module exports, preserving direct-file use. Replacement requires complete records, and deletion is permanent, matching current app behavior. It checks identity and date shape but does not normalize or validate shift contents; callers must use existing validation before dispatching.
+
+`createShiftStore(initialState, options)` from `assets/js/shift-store.js` snapshots the initial state and checks that every shift has a unique numeric ID and a date in the expected format before returning a store. It rejects incompatible data without writing, normalizing, or migrating it. It does not replace the live app's load, recovery, or migration logic.
+
+For a single-key, atomic storage write, `await store.dispatchPersisted(action, next => adapter.write(key, next.shifts))` persists the proposed snapshot before publishing it. A failed write rejects without changing state, history, or notifying listeners; undo and redo follow the same rule. No-ops do not write. The action must contain only losslessly JSON-representable values. While a write is pending, other dispatches are rejected rather than queued. This does not resolve cross-tab conflicts or ambiguous failures from adapters that can commit and then reject. The live UI uses synchronous staged transactions and is not yet wired to an async adapter.
+
+For synchronous persistence, `store.stage(action)` returns a transaction with a frozen `nextState`, or `null` for a no-op. The caller must write that snapshot, then call `commit()`; if the write fails, call `abort()` instead. A staged transaction locks dispatch until it is committed or aborted, and closing it twice throws. Staging does not itself write data or guarantee atomicity across multiple keys.
+
+The store accepts only losslessly JSON-representable values. Browser tests cover loaded and normalized shifts, including legacy migration and incomplete reports. If loaded data cannot be represented, the app keeps it viewable outside the store and disables shift saving; a confirmed compatible restore or deletion creates a store only after persistence succeeds.
+
+If saved shifts contain negative zero or a number too large to represent, including values produced during normalization, the app leaves the original saved bytes untouched and disables shift saving and automatic conversion or workplace linking. JSON backup export includes the original shift data in this case; backups containing these values cannot be restored until corrected. Restoring a compatible backup re-enables shift saving.
+
+If saved workplaces cannot be read, workplace changes are disabled to protect the original data. Backups still include shifts but omit the unreadable workplaces, with a warning. A confirmed restore containing compatible workplaces first preserves the original bytes under `shift-ledger-workplaces-v1-recovery` and re-enables workplace changes only after both workplace and shift writes succeed. If the original cannot be preserved, the restore is not attempted. Workplace changes are also blocked if a failed restore cannot roll back workplaces; reload or restore a compatible backup to resolve the mismatch.
 
 ## Data and privacy
 
 Shift data and preferences are saved in this browser's `localStorage`; they are not uploaded to a server. Stored and imported shifts are validated the same way. If saved data can't be read, the app keeps a copy under `shift-ledger-shifts-v1-recovery` and shows a notice instead of silently overwriting it. Clearing browser storage or switching browsers/devices can remove or make the data unavailable, so download a JSON backup before clearing data or moving devices. browser storage or switching browsers/devices can remove or make the data unavailable, so download a JSON backup before clearing data or moving devices.
+
+If saving or deleting a shift fails, the existing saved list and totals remain unchanged. An unsaved shift stays in review so you can retry after resolving the storage problem; new-shift drafts are saved separately when browser storage allows it.
 
 CSV exports include all saved shifts. Flexible reports for both single and double shifts are included as JSON in the "Flexible reports (JSON)" column; existing top-level amount and missing-report columns remain available as compatibility mirrors for older consumers. For new and edited shifts, the `reports` array is authoritative: an empty array means no report, and a report containing zeroes means a report was entered. Top-level amounts, availability flags, and the legacy `mealPeriod` designation are kept consistent for compatibility; `workedPeriods` is the authoritative list of labels and is independent of report labels and count. During editing, fields hidden by a role's current capabilities keep any historical amount or explicit report flag instead of overwriting it; new unavailable fields remain absent. Older drafts are converted when resumed, and undo/redo snapshots preserve report and period rows. Imported report arrays (including multiple reports and non-whole coverage) stay intact when edited; malformed arrays that cannot be represented safely are blocked rather than silently collapsed. Keep exported files somewhere private because they can contain work and earnings information.
 
@@ -79,7 +127,7 @@ CSV exports include all saved shifts. Flexible reports for both single and doubl
 │   ├── run-tests.js
 │   ├── settings.test.js
 │   ├── shift-form.test.js
-│   ├── shift-math.test.js
+│   ├── shift-math.node.test.js
 │   └── workplaces.test.js
 └── README.md
 ```

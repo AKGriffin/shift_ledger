@@ -8,7 +8,7 @@ function createDraft(harness, date = "2026-10-28") {
     harness.fire(dateField, "input");
 }
 
-function reopenDraftPrompt(harness) {
+function reopenDraft(harness) {
     harness.openView("previous-shifts");
     harness.openView("new-shift", { entryMode: null });
 }
@@ -28,8 +28,7 @@ describe("Unfinished shift drafts", () => {
         const amount = node.querySelector('[data-report-field="ccTips"]');
         amount.value = "45.50";
         harness.fire(amount, "input");
-        reopenDraftPrompt(harness);
-        harness.element("#resume-shift-draft").click();
+        reopenDraft(harness);
         const restored = harness.element("#flexible-report-list").firstElementChild;
         expect(restored.querySelector('[data-report-field="label"]').value).toBe("Overnight");
         expect(restored.querySelector('[data-report-field="coverage"]').value).toBe("whole");
@@ -46,9 +45,7 @@ describe("Unfinished shift drafts", () => {
         second.value = "Overnight";
         harness.fire(second, "input");
 
-        reopenDraftPrompt(harness);
-        harness.element("#resume-shift-draft").click();
-
+        reopenDraft(harness);
         expect(harness.elements("#worked-period-list [data-worked-period]").map((input) => input.value))
             .toEqual(["Private event", "Overnight"]);
         expect(harness.element("#flexible-report-list").children).toHaveLength(0);
@@ -71,9 +68,7 @@ describe("Unfinished shift drafts", () => {
             step: { id: "", index: 0, review: false },
         };
         localStorage.setItem(SHIFT_DRAFT_STORAGE_KEY, JSON.stringify(draft));
-        reopenDraftPrompt(harness);
-        harness.element("#resume-shift-draft").click();
-
+        reopenDraft(harness);
         const report = harness.element("#flexible-report-list").firstElementChild;
         expect(harness.element("#shift-other-label").value).toBe("Dinner");
         expect(report.querySelector('[data-report-field="coverage"]').value).toBe("whole");
@@ -101,12 +96,9 @@ describe("Unfinished shift drafts", () => {
         expect(event.defaultPrevented).toBe(false);
     }));
 
-    test("resumes the saved form values when returning to shift entry", () => withApp((harness) => {
+    test("automatically resumes saved form values when returning to shift entry", () => withApp((harness) => {
         createDraft(harness);
-        reopenDraftPrompt(harness);
-
-        expect(harness.element("#shift-draft-dialog").open).toBe(true);
-        harness.element("#resume-shift-draft").click();
+        reopenDraft(harness);
 
         expect(harness.element("#shift-draft-dialog").open).toBe(false);
         expect(harness.doc.querySelector("#entry-mode-chooser")).toBe(null);
@@ -114,24 +106,29 @@ describe("Unfinished shift drafts", () => {
         expect(harness.savedDraft().values["id:shift-date"]).toBe("2026-10-28");
     }));
 
-    test("discard removes the draft and restarts the guided questions empty", () => withApp((harness) => {
+    test("canceling a resumed draft discards it and starts the next shift empty", () => withApp(async (harness) => {
         createDraft(harness);
-        reopenDraftPrompt(harness);
-        harness.element("#discard-shift-draft").click();
+        reopenDraft(harness);
+        harness.element("#cancel-form").click();
+        await harness.respondToConfirmDialog();
+        await Promise.resolve();
 
-        expect(harness.element("#shift-draft-dialog").open).toBe(false);
         expect(harness.savedDraft()).toBeNull();
+        harness.openView("new-shift", { entryMode: "guided" });
         expect(harness.element("#guided-progress").textContent).toContain("Step 1");
         expect(harness.element("#shift-date").value).toBe("");
     }));
 
-    test("Not now keeps the draft and returns to the previous view", () => withApp((harness) => {
-        createDraft(harness);
-        reopenDraftPrompt(harness);
+    test("Not now keeps an unreadable draft and returns to the previous view", () => withApp({ expectConsoleErrors: true }, (harness) => {
+        harness.win.localStorage.setItem(SHIFT_DRAFT_STORAGE_KEY, "{");
+        harness.openView("previous-shifts");
+        harness.openView("new-shift", { entryMode: "guided" });
+        expect(harness.element("#shift-draft-dialog").open).toBe(true);
         harness.element("#dismiss-shift-draft").click();
 
         expect(harness.element("#previous-shifts").hidden).toBe(false);
-        expect(harness.savedDraft().values["id:shift-date"]).toBe("2026-10-28");
+        expect(harness.win.localStorage.getItem(SHIFT_DRAFT_STORAGE_KEY)).toBe("{");
+        expect(harness.consoleErrors).toHaveLength(1);
     }));
 
     test("successful shift save clears its draft", () => withApp((harness) => {
@@ -185,7 +182,6 @@ describe("Unfinished shift drafts", () => {
             step: { id: "", index: 0, review: false },
         }));
         harness.openView("new-shift", { entryMode: null });
-        harness.element("#resume-shift-draft").click();
         const [lunch, whole] = harness.element("#flexible-report-list").children;
         expect(lunch.querySelector('[data-report-field="label"]').value).toBe("Lunch");
         expect(lunch.querySelector('[data-report-field="foodSales"]').value).toBe("123.45");
@@ -194,7 +190,7 @@ describe("Unfinished shift drafts", () => {
         expect(whole.querySelector('[data-report-field="foodSales"]').value).toBe("300");
     }));
 
-    test("unreadable drafts can be explicitly discarded", () => withApp((harness) => {
+    test("unreadable drafts can be explicitly discarded", () => withApp({ expectConsoleErrors: true }, (harness) => {
         harness.win.localStorage.setItem(SHIFT_DRAFT_STORAGE_KEY, "{");
         harness.openView("new-shift", { entryMode: null });
 
@@ -203,5 +199,6 @@ describe("Unfinished shift drafts", () => {
         harness.element("#discard-shift-draft").click();
 
         expect(harness.savedDraft()).toBeNull();
+        expect(harness.consoleErrors).toHaveLength(1);
     }));
 });
