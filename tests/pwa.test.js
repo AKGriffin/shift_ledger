@@ -9,6 +9,7 @@ describe("PWA updates", () => {
             "../assets/js/actions.js",
             "../assets/js/app-data.js",
             "../assets/js/backup.js",
+            "../assets/js/dashboard-summary.js",
             "../assets/js/app-updates.js",
             "../assets/js/app-navigation.js",
             "../assets/js/json-data.js",

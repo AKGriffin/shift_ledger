@@ -1,5 +1,6 @@
 const { STORAGE_KEY, hasUnsafeJsonNumbers } = window.ShiftLoading;
 const DASHBOARD_STATS = ["shifts", "hours", "sales", "tips"];
+const { toLocalDateString } = window.DashboardSummary;
 const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport, toMinutes, validateBreakRange, validateTimePairs } = window.ShiftMath;
 const { createShiftId, getNotes, normalizeImportedShift, dedupeShiftIds, capabilityForField, reportAmountFields, salesAmountFields, tipAmountFields } = window.ShiftNormalization;
 const CARD_BREAKDOWN_SELECTORS = {
@@ -2795,16 +2796,12 @@ function clearValidationErrors() {
 
 function renderDashboard() {
     applyDashboardPreferences();
-    const completeShifts = state.shifts.filter((shift) => !shift.isIncomplete);
-    const totalShifts = completeShifts.length;
-    const totalHours = completeShifts.reduce((sum, shift) => sum + getDurationMinutes(shift), 0);
-    const totalSales = completeShifts.reduce((sum, shift) => sum + getSalesTotal(shift), 0);
-    const totalTips = completeShifts.reduce((sum, shift) => sum + getNetTips(shift), 0);
+    const totals = window.DashboardSummary.summarizeShifts(state.shifts);
 
-    statEls.totalShifts.textContent = String(totalShifts);
-    statEls.totalHours.textContent = formatDuration(totalHours);
-    statEls.totalSales.textContent = formatCurrency(totalSales);
-    statEls.totalTips.textContent = formatCurrency(totalTips);
+    statEls.totalShifts.textContent = String(totals.shifts);
+    statEls.totalHours.textContent = formatDuration(totals.hours);
+    statEls.totalSales.textContent = formatCurrency(totals.sales);
+    statEls.totalTips.textContent = formatCurrency(totals.tips);
 
     renderPeriodSummaries();
 
@@ -3024,39 +3021,23 @@ function buildShiftCardNode(shift) {
 }
 
 function renderPeriodSummaries() {
-    const today = new Date();
-    const weekStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const firstDay = state.settings.weekStartsOn === "sunday" ? 0 : 1;
-    const daysSinceWeekStart = (weekStart.getDay() - firstDay + 7) % 7;
-    weekStart.setDate(weekStart.getDate() - daysSinceWeekStart);
-    const weekEnd = new Date(weekStart);
-    weekEnd.setDate(weekEnd.getDate() + 6);
-
-    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-    const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-    const weekFrom = toLocalDateString(weekStart);
-    const weekTo = toLocalDateString(weekEnd);
-    const monthFrom = toLocalDateString(monthStart);
-    const monthTo = toLocalDateString(monthEnd);
+    const { week, month } = window.DashboardSummary.getPeriodRanges(new Date(), state.settings.weekStartsOn);
 
     const weekLabel = state.settings.weekStartsOn === "sunday" ? "Sunday to Saturday" : "Monday to Sunday";
     weekDateRange.closest(".period-card").querySelector(".eyebrow").textContent = weekLabel;
-    weekDateRange.textContent = `${formatDate(weekFrom)} – ${formatDate(weekTo)}`;
-    monthDateRange.textContent = `${formatDate(monthFrom)} – ${formatDate(monthTo)}`;
-    renderPeriodSummary(weekSummary, weekFrom, weekTo);
-    renderPeriodSummary(monthSummary, monthFrom, monthTo);
+    weekDateRange.textContent = `${formatDate(week.from)} – ${formatDate(week.to)}`;
+    monthDateRange.textContent = `${formatDate(month.from)} – ${formatDate(month.to)}`;
+    renderPeriodSummary(weekSummary, week);
+    renderPeriodSummary(monthSummary, month);
 }
 
-function renderPeriodSummary(container, fromDate, toDate) {
-    const shifts = state.shifts.filter((shift) => !shift.isIncomplete && shift.date >= fromDate && shift.date <= toDate);
-    const hours = shifts.reduce((sum, shift) => sum + getDurationMinutes(shift), 0);
-    const sales = shifts.reduce((sum, shift) => sum + getSalesTotal(shift), 0);
-    const tips = shifts.reduce((sum, shift) => sum + getNetTips(shift), 0);
+function renderPeriodSummary(container, range) {
+    const totals = window.DashboardSummary.summarizeShifts(state.shifts, range);
     const values = [
-        ["shifts", "Shifts", String(shifts.length)],
-        ["hours", "Hours", formatDuration(hours)],
-        ["sales", "Sales", formatCurrency(sales)],
-        ["tips", "Net tips", formatCurrency(tips)],
+        ["shifts", "Shifts", String(totals.shifts)],
+        ["hours", "Hours", formatDuration(totals.hours)],
+        ["sales", "Sales", formatCurrency(totals.sales)],
+        ["tips", "Net tips", formatCurrency(totals.tips)],
     ].filter(([key]) => state.settings.dashboard.stats[key]);
     container.hidden = values.length === 0;
     const fragment = document.createDocumentFragment();
@@ -4314,13 +4295,6 @@ function createEmptyState(message) {
     emptyState.className = "empty-state";
     emptyState.textContent = message;
     return emptyState;
-}
-
-function toLocalDateString(date) {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
 }
 
 function commitShiftAction(action) {

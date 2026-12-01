@@ -7,6 +7,7 @@ const APP_SHELL = [
     "./manifest.webmanifest",
     "./assets/css/style.css",
     "./assets/js/shift-math.js",
+    "./assets/js/dashboard-summary.js",
     "./assets/js/shift-history.js",
     "./assets/js/shift-normalization.js",
     "./assets/js/workplaces.js",
