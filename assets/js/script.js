@@ -61,8 +61,8 @@ let formStatusTimeout = null;
 let formStatusExpiresAt = null;
 let shiftFormDirty = false;
 let shiftDraftSaved = false;
-// Undo/redo snapshots for the Edit phase of shift entry.
-const formHistory = { undo: [], redo: [], current: null };let shiftFormProgress = { workplace: false, details: false };
+const formHistory = window.ShiftFormHistory.create();
+let shiftFormProgress = { workplace: false, details: false };
 let entryMode = null;
 let shiftReviewing = false;
 let guidedStep = { element: null, index: 0 };
@@ -1308,7 +1308,7 @@ function updateShiftFormProgression() {
 
 function syncFormHistory() {
     if (isFormHistoryActive() && !formHistory.current) {
-        formHistory.current = captureFormSnapshot();
+        formHistory.record(captureFormSnapshot());
     }
     updateFormHistoryButtons();
 }
@@ -2306,9 +2306,7 @@ function captureFormSnapshot() {
 }
 
 function resetFormHistory() {
-    formHistory.undo = [];
-    formHistory.redo = [];
-    formHistory.current = null;
+    formHistory.reset();
 }
 
 function getChangeLabel(target) {
@@ -2328,20 +2326,9 @@ function recordFormHistory(event) {
     }
     const snapshot = captureFormSnapshot();
     snapshot.label = getChangeLabel(event?.target);
-    if (!formHistory.current) {
-        formHistory.current = snapshot;
-        return;
+    if (formHistory.record(snapshot)) {
+        updateFormHistoryButtons();
     }
-    const content = ({ values, notes, reportIds, workedPeriodIds }) => JSON.stringify({
-        values, notes, reportIds, workedPeriodIds,
-    });
-    if (content(snapshot) === content(formHistory.current)) {
-        return;
-    }
-    formHistory.undo.push(formHistory.current);
-    formHistory.current = snapshot;
-    formHistory.redo = [];
-    updateFormHistoryButtons();
 }
 
 function applyFormSnapshot(snapshot) {
@@ -2386,17 +2373,13 @@ function stepFormHistory(direction) {
     if (!isFormHistoryActive()) {
         return;
     }
-    const from = direction < 0 ? formHistory.undo : formHistory.redo;
-    const to = direction < 0 ? formHistory.redo : formHistory.undo;
-    if (from.length === 0 || !formHistory.current) {
+    const transition = formHistory.step(direction);
+    if (!transition) {
         return;
     }
-    to.push(formHistory.current);
-    const undone = formHistory.current.label;
-    formHistory.current = from.pop();
-    applyFormSnapshot(formHistory.current);
+    applyFormSnapshot(transition.snapshot);
     updateFormHistoryButtons();
-    announceFormHistory(direction < 0 ? `Undid: ${undone}` : `Redid: ${formHistory.current.label}`);
+    announceFormHistory(direction < 0 ? `Undid: ${transition.label}` : `Redid: ${transition.label}`);
 }
 
 let formHistoryMessageTimer = null;
@@ -2411,10 +2394,10 @@ function announceFormHistory(message) {
 }
 
 function updateFormHistoryButtons() {
-    const hasHistory = formHistory.undo.length > 0 || formHistory.redo.length > 0;
+    const hasHistory = formHistory.canUndo || formHistory.canRedo;
     document.getElementById("edit-history").hidden = !isFormHistoryActive() || !hasHistory;
-    document.getElementById("undo-edit").disabled = formHistory.undo.length === 0;
-    document.getElementById("redo-edit").disabled = formHistory.redo.length === 0;
+    document.getElementById("undo-edit").disabled = !formHistory.canUndo;
+    document.getElementById("redo-edit").disabled = !formHistory.canRedo;
 }
 
 function handleFormHistoryKeydown(event) {

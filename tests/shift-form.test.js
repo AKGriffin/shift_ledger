@@ -938,6 +938,29 @@ describe("Guided and manual entry", () => {
         expect(element("#notes-list .note-input").value).toBe("");
     }));
 
+    test("undo and redo restore the workplace and its selected role", () => withApp({
+        workplaces: {
+            version: 1,
+            setupDismissed: true,
+            workplaces: [
+                { id: "wp-1", name: "Cafe", archived: false, roles: [{ id: "r-1", name: "Server", archived: false }] },
+                { id: "wp-2", name: "Bistro", archived: false, roles: [{ id: "r-2", name: "Host", archived: false }] },
+            ],
+        },
+    }, ({ element, change, openView }) => {
+        openView("new-shift");
+        change("#shift-workplace", "wp-1");
+        expect(element("#shift-role").value).toBe("r-1");
+        change("#shift-workplace", "wp-2");
+        expect(element("#shift-role").value).toBe("r-2");
+        element("#undo-edit").click();
+        expect(element("#shift-workplace").value).toBe("wp-1");
+        expect(element("#shift-role").value).toBe("r-1");
+        element("#redo-edit").click();
+        expect(element("#shift-workplace").value).toBe("wp-2");
+        expect(element("#shift-role").value).toBe("r-2");
+    }));
+
     test("undo controls only appear in the guided edit phase once something changed", () => withApp((harness) => {
         const { element, fire } = harness;
         chooseMode(harness, "guided");
