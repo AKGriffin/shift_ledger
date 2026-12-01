@@ -47,7 +47,7 @@ Serve the project directory with a static web server, then open `/tests/` in the
 Headless calculation and foundation tests use Node's built-in test runner (Node 22.7 or newer), without third-party packages:
 
 ```powershell
-node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js
+node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\shift-draft-conversion.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js
 ```
 
 These tests cover shift calculations and validation, shift presentation, dashboard summaries, shift-history filtering and sorting, CSV generation, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
@@ -64,7 +64,7 @@ The app's `assets/js/app-data.js` repositories own settings and workplace snapsh
 
 Shift loading, migration backup, and recovery orchestration live in `assets/js/shift-loading.js`. `assets/js/shift-repository.js` owns the live shift snapshot, store creation, write protection, and persistence-before-publish transactions. It accepts a synchronous backend and an optional per-operation writer for coordinated multi-key changes. The app and loader share normalization and ID deduplication rules in `assets/js/shift-normalization.js`; Node tests exercise those same rules. Raw storage reads and backup writes preserve original bytes.
 
-The `assets/js/shift-draft-repository.js` module owns draft storage and format validation. The app retains form serialization, restoration, and user-facing recovery messages.
+The `assets/js/shift-draft-repository.js` module owns draft storage and format validation. `assets/js/shift-draft-conversion.js` prepares legacy draft data for the current form without changing the saved draft; the app retains form serialization, restoration, and user-facing recovery messages.
 
 Backup serialization, validation, and multi-key restore/rollback live in `assets/js/backup.js`. The UI retains file selection, restore confirmation, and status messages; the shared module preserves original unsafe shift bytes and unreadable workplace data, and only publishes a restore after storage succeeds.
 

@@ -76,6 +76,32 @@ describe("Unfinished shift drafts", () => {
         expect(report.querySelector('[data-report-field="ccTips"]').value).toBe("40");
     }));
 
+    test("restores legacy missing-report flags and zero amounts without rewriting the draft", () => withApp((harness) => {
+        const draft = JSON.stringify({
+            version: 1,
+            mode: "manual",
+            values: {
+                "id:shift-meal-period": "Other",
+                "id:shift-other-label": "Late shift",
+                "id:shift-food-sales": "0",
+                "id:shift-cc-tips": "0",
+                "id:shift-no-sales-report": true,
+                "id:shift-has-tips-report-no": true,
+            },
+            notes: [],
+            step: { id: "", index: 0, review: false },
+        });
+        harness.win.localStorage.setItem(SHIFT_DRAFT_STORAGE_KEY, draft);
+        reopenDraft(harness);
+        const report = harness.element("#flexible-report-list").firstElementChild;
+        expect(report.querySelector('[data-report-field="label"]').value).toBe("Late shift");
+        expect(report.querySelector('[data-report-field="foodSales"]').value).toBe("0");
+        expect(report.querySelector('[data-report-field="ccTips"]').value).toBe("0");
+        expect(report.querySelector('[data-report-field="noSales"]').checked).toBe(true);
+        expect(report.querySelector('[data-report-field="noTips"]').checked).toBe(true);
+        expect(harness.win.localStorage.getItem(SHIFT_DRAFT_STORAGE_KEY)).toBe(draft);
+    }));
+
     test("autosaves entry separately from saved shifts", () => withApp(({ savedDraft, savedShifts, element, fire, openView }) => {
         openView("new-shift", { entryMode: "manual" });
         const dateField = element("#shift-date");

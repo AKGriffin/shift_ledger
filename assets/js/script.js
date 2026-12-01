@@ -1741,51 +1741,9 @@ function restoreShiftDraft(draft) {
     setEntryMode(draft.mode);
     if (draft.progress) shiftFormProgress = { ...draft.progress };
 
-    const values = { ...draft.values };
-    const legacyMode = values["id:shift-use-flexible-reports"] === false
-        || (!Object.hasOwn(values, "id:shift-use-flexible-reports")
-            && reportPeriods.some(([period]) => values[`report:${period}:enabled`] === true));
-    if (legacyMode) {
-        Object.keys(values).filter((key) => key.startsWith("report:generic-")).forEach((key) => delete values[key]);
-        const enabled = Object.fromEntries(reportPeriods.map(([period]) => [
-            period, values[`report:${period}:enabled`] === true,
-        ]));
-        reportPeriods.forEach(([period, label], index) => {
-            if (!enabled[period]) return;
-            const prefix = `report:generic-${index + 1}:`;
-            values[`${prefix}label`] = label === "Whole" ? "Whole shift" : label;
-            values[`${prefix}coverage`] = period === "whole"
-                ? (enabled.lunch && enabled.dinner ? "reference" : "whole") : "part";
-            if (period === "whole" && !(enabled.lunch && enabled.dinner)) {
-                values[`${prefix}strictWhole`] = true;
-            }
-            reportAmountFields.forEach((field) => {
-                const oldKey = `report:${period}:${field}`;
-                if (Object.hasOwn(values, oldKey)) values[`${prefix}${field}`] = values[oldKey];
-            });
-        });
-    }
-
-    const reportIds = [...new Set(Object.keys(values)
-        .map((key) => /^report:(generic-[^:]+):/.exec(key)?.[1])
-        .filter(Boolean))];
-    const workedPeriodIds = Array.isArray(draft.workedPeriodIds)
-        ? draft.workedPeriodIds
-        : [
-            ...(Object.hasOwn(values, "id:shift-other-label") ? ["worked-period-1"] : []),
-            ...Object.keys(values).map((key) => /^id:(worked-period-\d+)$/.exec(key)?.[1]).filter(Boolean),
-        ];
+    const { values, reportIds, workedPeriodIds, legacyMealPeriod, restoringLegacySingle } =
+        window.ShiftDraftConversion.prepare(draft, reportPeriods);
     restoreWorkedPeriodIds(workedPeriodIds);
-    const legacyMealPeriod = values["id:shift-meal-period"];
-    const hasLegacySingleFields = Object.keys(values).some((key) => (
-        /^id:shift-(?:food-sales|baw-sales|liquor-sales|na-sales|additional-sales|cc-tips|cash-tips|auto-gratuity|tip-out-paid|tip-out-received|no-sales-report|no-tips-report|has-sales-report-no|has-tips-report-no)$/.test(key)
-    ));
-    const restoringLegacySingle = reportIds.length === 0
-        && hasLegacySingleFields
-        && legacyMealPeriod !== "Double";
-    if (restoringLegacySingle) {
-        reportIds.push("generic-1");
-    }
     reportIds.forEach((id) => addFlexibleReport(id));
 
     const workplaceValue = values[`id:${fields.workplace.id}`];
@@ -1819,31 +1777,15 @@ function restoreShiftDraft(draft) {
     }
     if (restoringLegacySingle) {
         const node = flexibleReportList.querySelector('[data-report-period="generic-1"]');
-        const legacyFields = {
-            foodSales: "shift-food-sales",
-            bawSales: "shift-baw-sales",
-            liquorSales: "shift-liquor-sales",
-            naBevSales: "shift-na-sales",
-            additionalSales: "shift-additional-sales",
-            ccTips: "shift-cc-tips",
-            cashTips: "shift-cash-tips",
-            autoGratuity: "shift-auto-gratuity",
-            tipsPaidOut: "shift-tip-out-paid",
-            tipOutReceived: "shift-tip-out-received",
-        };
-        node.querySelector('[data-report-field="label"]').value = fields.workedPeriods.value.trim()
-            || (legacyMealPeriod === "Other" ? values["id:shift-other-label"] || "" : legacyMealPeriod || "");
-        node.querySelector('[data-report-field="coverage"]').value = "whole";
-        node.querySelector('[data-report-field="strictWhole"]').checked = true;
-        Object.entries(legacyFields).forEach(([field, id]) => {
-            if (typeof values[`id:${id}`] === "string") {
-                node.querySelector(`[data-report-field="${field}"]`).value = values[`id:${id}`];
+        const report = window.ShiftDraftConversion.legacySingleReport(values, legacyMealPeriod, fields.workedPeriods.value);
+        Object.entries(report).forEach(([field, value]) => {
+            const control = node.querySelector(`[data-report-field="${field}"]`);
+            if (["strictWhole", "noSales", "noTips"].includes(field)) {
+                control.checked = value;
+            } else {
+                control.value = value;
             }
         });
-        node.querySelector('[data-report-field="noSales"]').checked = values["id:shift-no-sales-report"] === true
-            || values["id:shift-has-sales-report-no"] === true;
-        node.querySelector('[data-report-field="noTips"]').checked = values["id:shift-no-tips-report"] === true
-            || values["id:shift-has-tips-report-no"] === true;
     }
     setNoteRows(draft.notes);
     delete fields.role.dataset.autoSelected;

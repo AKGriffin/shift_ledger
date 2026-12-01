@@ -22,6 +22,7 @@ describe("PWA updates", () => {
             "../assets/js/settings.js",
             "../assets/js/shift-loading.js",
             "../assets/js/shift-draft-repository.js",
+            "../assets/js/shift-draft-conversion.js",
             "../assets/js/shift-normalization.js",
             "../assets/js/shift-presentation.js",
             "../assets/js/shift-repository.js",
