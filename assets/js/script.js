@@ -2426,74 +2426,27 @@ function handleFormSubmit(event) {
 
 function readFormValues() {
     const editing = getEditingShift();
-    const workedPeriods = getWorkedPeriodValues();
-    const legacyDouble = editing?.mealPeriod === "Double" && !Array.isArray(editing.workedPeriods);
-    const preserveLegacyDouble = legacyDouble || editing?.legacyDoubleDesignation === true;
-    const mealPeriod = preserveLegacyDouble
-        ? "Double"
-        : fields.mealPeriod.value === "Double" && !workedPeriods.length
-            ? "Double"
-            : getMealPeriodCompatibilityValue(workedPeriods);
-    const baseline = {
-        ...(editing || {}),
+    const workplaceMode = isWorkplaceMode();
+    return window.ShiftRecord.create({
         id: state.editingShiftId ?? createShiftId(),
-        date: fields.date.value.trim(),
-        mealPeriod,
-        workedPeriods,
-        ...(preserveLegacyDouble ? { legacyDoubleDesignation: true } : {}),
+        date: fields.date.value,
+        mealPeriod: fields.mealPeriod.value,
+        workedPeriods: getWorkedPeriodValues(),
         job: fields.job.value,
         clockIn: fields.clockIn.value,
         clockOut: fields.clockOut.value,
         breakStart: fields.breakStart.value,
         breakEnd: fields.breakEnd.value,
         notes: readNotes(),
-    };
-    if (workedPeriods.length === 1 && mealPeriod === "Other") {
-        baseline.shiftLabel = workedPeriods[0];
-    } else if (!preserveLegacyDouble) {
-        delete baseline.shiftLabel;
-    }
-
-    delete baseline.workplaceId;
-    delete baseline.roleId;
-    if (isWorkplaceMode()) {
-        const match = findRole(fields.role.value);
-        const workplace = state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value);
-        if (match) {
-            baseline.workplaceId = match.workplace.id;
-            baseline.roleId = match.role.id;
-            baseline.job = editing?.roleId === match.role.id ? editing.job : match.role.name;
-        } else {
-            if (workplace) {
-                baseline.workplaceId = workplace.id;
-            }
-            baseline.job = fields.role.value === LEGACY_ROLE && editing ? editing.job : "";
-        }
-    }
-
-    const capabilities = selectedRoleCapabilities();
-    baseline.reports = readFlexibleReports();
-    const breakdown = getFinancialBreakdown({ ...baseline, noReport: false, noSales: false, noTips: false });
-    reportAmountFields.forEach((field) => {
-        baseline[field] = capabilityForField(field, capabilities)
-            ? breakdown[field]
-            : editing && Object.hasOwn(editing, field) ? editing[field] : "";
+        reports: readFlexibleReports(),
+    }, {
+        editing,
+        workplaceMode,
+        workplace: workplaceMode ? state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value) : null,
+        roleMatch: workplaceMode ? findRole(fields.role.value) : null,
+        legacyRoleSelected: fields.role.value === LEGACY_ROLE,
+        capabilities: selectedRoleCapabilities(),
     });
-    delete baseline.noReport;
-    delete baseline.noSales;
-    delete baseline.noTips;
-    const hasSales = hasSalesReport(baseline);
-    const hasTips = hasTipReport(baseline);
-    if (!hasSales && !hasTips) {
-        baseline.noReport = true;
-    } else if (!hasSales) {
-        baseline.noSales = true;
-    } else if (!hasTips) {
-        baseline.noTips = true;
-    }
-
-    baseline.isIncomplete = isShiftIncomplete(baseline);
-    return baseline;
 }
 
 function validateFlexibleReports(reports) {
@@ -4479,17 +4432,6 @@ function getWorkedPeriodValues() {
         return label ? [label] : [];
     }
     return ["Lunch", "Dinner"].includes(fields.mealPeriod.value) ? [fields.mealPeriod.value] : [];
-}
-
-function getMealPeriodCompatibilityValue(periods) {
-    if (periods.length > 1) {
-        return "Double";
-    }
-    if (!periods.length) {
-        return "";
-    }
-    const label = periods[0];
-    return ["Lunch", "Dinner"].includes(label) ? label : "Other";
 }
 
 function updateWorkedPeriodFields() {

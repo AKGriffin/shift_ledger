@@ -701,6 +701,26 @@ describe("Shift form workplace mode", () => {
         expect(savedShifts()[0].reports[0].tipOutReceived).toBe(3);
     }));
 
+    test("editing a linked shift retains its historical role name and unknown fields", () => withApp({
+        workplaces: sampleData(),
+        shifts: [makeShift({
+            id: 45,
+            workplaceId: "wp-1",
+            roleId: "r-1",
+            job: "Former role name",
+            extra: { source: "older version" },
+        })],
+    }, (harness) => {
+        harness.openView("previous-shifts");
+        harness.element('.shift-card[data-shift-id="45"] .edit-shift').click();
+        harness.submitForm();
+        const [saved] = harness.savedShifts();
+        expect(saved.job).toBe("Former role name");
+        expect(saved.workplaceId).toBe("wp-1");
+        expect(saved.roleId).toBe("r-1");
+        expect(saved.extra).toEqual({ source: "older version" });
+    }));
+
     test("role settings save independent capabilities without removing templates", () => withApp({ workplaces: sampleDataWithTemplate() }, async ({ win, element, openView, fire, savedWorkplaces }) => {
         openView("settings");
         element('button[data-action="template"][data-id="r-1"]').click();
