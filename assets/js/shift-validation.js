@@ -37,7 +37,58 @@
         return issues;
     }
 
+    function validateShift(shift, context) {
+        const issues = [];
+
+        if (!shift.date) {
+            return [{ field: "date", message: "Date is required." }];
+        }
+
+        if (context.allowPartial && getIncompleteFields(shift, context.workplaceMode).length > 0) {
+            return validatePartialShiftData(shift);
+        }
+
+        if (context.workplaceMode && !context.legacyEdit) {
+            if (!context.workplace || context.workplace.archived) {
+                return [{ field: "workplace", message: "Choose a workplace." }];
+            }
+            if (context.hasActiveRoles && context.roleWorkplaceId !== context.workplace.id) {
+                return [{ field: "role", message: "Choose a role for this workplace." }];
+            }
+        } else if (!shift.job) {
+            return [{ field: "job", message: "Job is required." }];
+        }
+
+        if (!hasWorkedPeriodOrLegacyDouble(shift)) {
+            issues.push({ field: "workedPeriods", message: "Add at least one worked period." });
+        }
+        if (!shift.clockIn) issues.push({ field: "clockIn", message: "Clock in is required." });
+        if (!shift.clockOut) issues.push({ field: "clockOut", message: "Clock out is required." });
+
+        issues.push(...validateTimePairs(shift));
+        if (context.guided && !context.breakAnswer) {
+            issues.push({ field: "hadBreak", message: "Choose whether you had a break." });
+        }
+        if (context.requireSalesAnswer && !context.salesAnswer) {
+            issues.push({ field: "salesReport", message: "Choose whether you have a sales report." });
+        }
+        if (context.requireTipsAnswer && !context.tipsAnswer) {
+            issues.push({ field: "tipsReport", message: "Choose whether you have a tips report." });
+        }
+        if (context.breakAnswer === "yes") {
+            if (!shift.breakStart) {
+                issues.push({ field: "breakStart", message: "Break start is required when you had a break." });
+            }
+            if (!shift.breakEnd) {
+                issues.push({ field: "breakEnd", message: "Break end is required when you had a break." });
+            }
+        }
+
+        issues.push(...validateBreakRange(shift));
+        return issues;
+    }
+
     global.ShiftValidation = Object.freeze({
-        getIncompleteFields, hasWorkedPeriodOrLegacyDouble, validatePartialShiftData,
+        getIncompleteFields, hasWorkedPeriodOrLegacyDouble, validatePartialShiftData, validateShift,
     });
 })(globalThis);

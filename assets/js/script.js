@@ -1,10 +1,9 @@
 const { STORAGE_KEY, hasUnsafeJsonNumbers } = window.ShiftLoading;
 const DASHBOARD_STATS = ["shifts", "hours", "sales", "tips"];
 const { toLocalDateString } = window.DashboardSummary;
-const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport, validateBreakRange, validateTimePairs } = window.ShiftMath;
+const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport } = window.ShiftMath;
 const { createShiftId, getNotes, normalizeImportedShift, dedupeShiftIds, capabilityForField, reportAmountFields, salesAmountFields, tipAmountFields } = window.ShiftNormalization;
 const { formatReportFieldName, getReportStatus, getShiftLabel, getWorkedPeriodLabels, isOvernightBreak, isOvernightShift } = window.ShiftPresentation;
-const { hasWorkedPeriodOrLegacyDouble, validatePartialShiftData } = window.ShiftValidation;
 const CARD_BREAKDOWN_SELECTORS = {
     foodSales: ".card-food-sales",
     bawSales: ".card-baw-sales",
@@ -2585,71 +2584,24 @@ function validateFlexibleReports(reports) {
 }
 
 function validateShift(shift, allowPartial = false) {
-    const issues = [];
-
-    if (!shift.date) {
-        issues.push({ field: "date", message: "Date is required." });
-        return issues;
-    }
-
-    // If partial validation is allowed and shift is incomplete, skip strict requirements
-    if (allowPartial && isShiftIncomplete(shift)) {
-        // Only validate data that's actually provided
-        return validatePartialShiftData(shift);
-    }
-
-    // Full validation (existing behavior)
     const editing = getEditingShift();
-    const legacyEdit = editing && !editing.workplaceId && !editing.roleId;
-    if (isWorkplaceMode() && !legacyEdit) {
-        const workplace = state.workplaces.workplaces.find((entry) => entry.id === shift.workplaceId);
-        if (!workplace || workplace.archived) {
-            issues.push({ field: "workplace", message: "Choose a workplace." });
-            return issues;
-        }
-        const roleMatch = findRole(shift.roleId);
-        if (getActiveRoles(workplace).length > 0
-            && (!roleMatch || roleMatch.workplace.id !== workplace.id)) {
-            issues.push({ field: "role", message: "Choose a role for this workplace." });
-            return issues;
-        }
-    } else if (!shift.job) {
-        issues.push({ field: "job", message: "Job is required." });
-        return issues;
-    }
-
-    if (!hasWorkedPeriodOrLegacyDouble(shift)) {
-        issues.push({ field: "workedPeriods", message: "Add at least one worked period." });
-    }
-    if (!shift.clockIn) issues.push({ field: "clockIn", message: "Clock in is required." });
-    if (!shift.clockOut) issues.push({ field: "clockOut", message: "Clock out is required." });
-
-    issues.push(...validateTimePairs(shift));
-    if (entryMode === "guided" && !getGuidedBreakAnswer()) {
-        issues.push({ field: "hadBreak", message: "Choose whether you had a break." });
-    }
-    if (entryMode === "guided"
-        && guidedStep.element?.id === "guided-sales-report-step"
-        && !getGuidedReportAnswer("sales")) {
-        issues.push({ field: "salesReport", message: "Choose whether you have a sales report." });
-    }
-    if (entryMode === "guided"
-        && guidedStep.element?.id === "guided-tips-report-step"
-        && !getGuidedReportAnswer("tips")) {
-        issues.push({ field: "tipsReport", message: "Choose whether you have a tips report." });
-    }
-    if (getGuidedBreakAnswer() === "yes") {
-        if (!shift.breakStart) {
-            issues.push({ field: "breakStart", message: "Break start is required when you had a break." });
-        }
-        if (!shift.breakEnd) {
-            issues.push({ field: "breakEnd", message: "Break end is required when you had a break." });
-        }
-    }
-
-    issues.push(...validateBreakRange(shift));
-
-    return issues;
+    const workplace = state.workplaces.workplaces.find((entry) => entry.id === shift.workplaceId);
+    const roleMatch = findRole(shift.roleId);
+    const guided = entryMode === "guided";
+    return window.ShiftValidation.validateShift(shift, {
+        allowPartial,
+        workplaceMode: isWorkplaceMode(),
+        legacyEdit: Boolean(editing && !editing.workplaceId && !editing.roleId),
+        workplace,
+        hasActiveRoles: getActiveRoles(workplace).length > 0,
+        roleWorkplaceId: roleMatch?.workplace.id,
+        guided,
+        requireSalesAnswer: guided && guidedStep.element?.id === "guided-sales-report-step",
+        requireTipsAnswer: guided && guidedStep.element?.id === "guided-tips-report-step",
+        breakAnswer: getGuidedBreakAnswer(),
+        salesAnswer: getGuidedReportAnswer("sales"),
+        tipsAnswer: getGuidedReportAnswer("tips"),
+    });
 }
 
 function getIncompleteFields(shift) {

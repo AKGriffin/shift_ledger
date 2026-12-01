@@ -1,1 +1,1 @@
-globalThis.SHIFT_LEDGER_VERSION = "v160";
+globalThis.SHIFT_LEDGER_VERSION = "v161";

@@ -80,7 +80,7 @@ The `assets/js/dashboard-summary.js` module calculates dashboard totals and loca
 
 The `assets/js/shift-presentation.js` module provides shared report-status, worked-period, and overnight-display helpers for the UI and CSV export.
 
-The `assets/js/shift-validation.js` module identifies missing fields and validates times for partial shifts. The UI supplies the current workplace mode and retains guided-entry and full-form validation.
+The `assets/js/shift-validation.js` module identifies missing fields and validates partial and complete shifts. The UI supplies workplace and guided-entry context and retains form-specific report validation and error display.
 
 The `assets/js/shift-csv.js` module builds CSV content and filenames, reusing shared presentation helpers and the workplace lookup supplied by the UI. The UI retains the download and status message.
 
