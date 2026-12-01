@@ -2,18 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import "../assets/js/shift-math.js";
 import "../assets/js/shift-normalization.js";
+import "../assets/js/shift-presentation.js";
 import "../assets/js/shift-csv.js";
 
 const { getFilename, serialize } = globalThis.ShiftCsv;
-const { toMinutes } = globalThis.ShiftMath;
 const helpers = {
     reportPeriods: [["lunch", "Lunch"], ["dinner", "Dinner"], ["whole", "Whole"]],
-    formatReportFieldName: (field) => field.replace(/([A-Z])/g, " $1").replace(/^./, (letter) => letter.toUpperCase()),
     getWorkplaceName: (id) => id === "work-1" ? "The Cafe" : "",
-    getReportStatus: () => "Report status",
-    getWorkedPeriodLabels: (shift) => shift.workedPeriods || [],
-    isOvernightShift: (shift) => Boolean(shift.clockIn && shift.clockOut && toMinutes(shift.clockOut) < toMinutes(shift.clockIn)),
-    isOvernightBreak: (shift) => Boolean(shift.breakStart && shift.breakEnd && toMinutes(shift.breakEnd) < toMinutes(shift.breakStart)),
 };
 
 function parseLine(line) {
@@ -80,9 +75,11 @@ test("preserves legacy double and missing or ambiguous report columns", () => {
     assert.equal(field(rows[0], "Whole Food Sales"), "100");
     assert.equal(field(rows[0], "Total sales"), "100");
     assert.equal(field(rows[1], "Dinner Food Sales"), "");
+    assert.equal(field(rows[1], "Report coverage"), "2 separate reports");
     assert.equal(field(rows[1], "Total sales"), "30");
     assert.equal(field(rows[2], "Total sales"), "");
     assert.equal(field(rows[2], "Net tips"), "");
+    assert.equal(field(rows[2], "Report coverage"), "No sales or tip report");
     assert.equal(field(rows[2], "Flexible reports (JSON)"), "[]");
 });
 

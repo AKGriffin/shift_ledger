@@ -1,6 +1,7 @@
 (function exposeShiftCsv(global) {
     const { getDurationMinutes, getNetTips, getSalesTotal, hasSalesReport, hasTipReport } = global.ShiftMath;
     const { getNotes, reportAmountFields } = global.ShiftNormalization;
+    const { formatReportFieldName, getReportStatus, getWorkedPeriodLabels, isOvernightBreak, isOvernightShift } = global.ShiftPresentation;
 
     function getCsvReports(shift, reportPeriods) {
         if (Array.isArray(shift.reports)) {
@@ -26,10 +27,7 @@
         return `"${text.replace(/"/g, '""')}"`;
     }
 
-    function serialize(shifts, {
-        reportPeriods, formatReportFieldName, getWorkplaceName, getReportStatus,
-        getWorkedPeriodLabels, isOvernightShift, isOvernightBreak,
-    }) {
+    function serialize(shifts, { reportPeriods, getWorkplaceName }) {
         const headers = [
             "Date", "Meal period", "Job", "Workplace", "Clock in", "Clock out", "Break start", "Break end",
             "Hours worked", "Food sales", "Beer and wine sales", "Liquor sales", "NA beverage sales",
