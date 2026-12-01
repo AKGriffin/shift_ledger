@@ -42,5 +42,33 @@
         return report;
     }
 
-    global.ShiftReportSerialization = Object.freeze({ serialize });
+    function selectCoverage(reports, selectedIndex, coverage) {
+        if (!Number.isInteger(selectedIndex) || selectedIndex < 0 || selectedIndex >= reports.length) {
+            throw new RangeError("Selected report index is out of range.");
+        }
+        if (!["part", "whole", "reference"].includes(coverage)) {
+            throw new RangeError("Invalid report coverage.");
+        }
+        return reports.map((report, index) => {
+            if (index === selectedIndex) {
+                const selected = { ...report, coverage };
+                if (coverage === "part") {
+                    selected.afterWhole = reports.some((other, otherIndex) =>
+                        otherIndex !== selectedIndex && other.coverage === "whole");
+                } else if (coverage === "whole") {
+                    selected.afterWhole = false;
+                }
+                return selected;
+            }
+            if (coverage !== "whole") return { ...report };
+            const other = { ...report, afterWhole: false };
+            if (other.coverage === "whole") {
+                other.coverage = "reference";
+                other.strictWhole = false;
+            }
+            return other;
+        });
+    }
+
+    global.ShiftReportSerialization = Object.freeze({ serialize, selectCoverage });
 })(globalThis);

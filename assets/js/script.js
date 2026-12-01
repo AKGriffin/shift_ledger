@@ -760,22 +760,9 @@ function reportDialogAddReport() {
         }
     });
     const coverage = document.getElementById("add-report-coverage").value;
-    node.querySelector('[data-report-field="coverage"]').value = coverage;
     node.querySelector('[data-report-field="noSales"]').checked = document.getElementById("add-report-no-sales").checked;
     node.querySelector('[data-report-field="noTips"]').checked = document.getElementById("add-report-no-tips").checked;
-    if (coverage === "whole") {
-        [...flexibleReportList.children].filter((other) => other !== node).forEach((other) => {
-            const previousCoverage = other.querySelector('[data-report-field="coverage"]');
-            other.querySelector('[data-report-field="afterWhole"]').checked = false;
-            if (previousCoverage.value === "whole") {
-                previousCoverage.value = "reference";
-                other.querySelector('[data-report-field="strictWhole"]').checked = false;
-            }
-        });
-    } else if (coverage === "part") {
-        node.querySelector('[data-report-field="afterWhole"]').checked = [...flexibleReportList.children]
-            .some((other) => other !== node && other.querySelector('[data-report-field="coverage"]').value === "whole");
-    }
+    applyReportCoverage(node, coverage);
 
     updateMealPeriodFields();
     updateFlexibleReportSummary();
@@ -4179,6 +4166,21 @@ function updateFlexibleReportNames() {
     });
 }
 
+function applyReportCoverage(selectedNode, coverage) {
+    const nodes = [...flexibleReportList.children];
+    const reports = nodes.map((node) => ({
+        coverage: node.querySelector('[data-report-field="coverage"]').value,
+        afterWhole: node.querySelector('[data-report-field="afterWhole"]').checked,
+        strictWhole: node.querySelector('[data-report-field="strictWhole"]').checked,
+    }));
+    const updated = window.ShiftReportSerialization.selectCoverage(reports, nodes.indexOf(selectedNode), coverage);
+    nodes.forEach((node, index) => {
+        node.querySelector('[data-report-field="coverage"]').value = updated[index].coverage;
+        node.querySelector('[data-report-field="afterWhole"]').checked = updated[index].afterWhole;
+        node.querySelector('[data-report-field="strictWhole"]').checked = updated[index].strictWhole;
+    });
+}
+
 function openReportEditor(node, isNew) {
     const active = flexibleReportList.querySelector(".report-editor:not([hidden])");
     if (active && active !== node.querySelector(".report-editor")) {
@@ -4280,22 +4282,7 @@ function handleReportEditorClick(event) {
             node.querySelector("[data-scope-note]").textContent = "Choose how to count this report.";
             return;
         }
-        if (choice.value === "part") {
-            const previousWhole = [...flexibleReportList.children].some((other) => other !== node
-                && other.querySelector('[data-report-field="coverage"]').value === "whole");
-            node.querySelector('[data-report-field="afterWhole"]').checked = previousWhole;
-        } else if (choice.value === "whole") {
-            [...flexibleReportList.children].filter((other) => other !== node).forEach((other) => {
-                const coverage = other.querySelector('[data-report-field="coverage"]');
-                other.querySelector('[data-report-field="afterWhole"]').checked = false;
-                if (coverage.value === "whole") {
-                    coverage.value = "reference";
-                    other.querySelector('[data-report-field="strictWhole"]').checked = false;
-                }
-            });
-            node.querySelector('[data-report-field="afterWhole"]').checked = false;
-        }
-        node.querySelector('[data-report-field="coverage"]').value = choice.value;
+        applyReportCoverage(node, choice.value);
         previewAfterReport(node);
     }
 }

@@ -84,7 +84,7 @@ The `assets/js/shift-presentation.js` module provides shared report-status, work
 
 The `assets/js/shift-validation.js` module identifies missing fields and validates partial and complete shifts. The UI supplies workplace and guided-entry context and retains form-specific report validation and error display.
 
-The `assets/js/shift-report-serialization.js` module builds flexible report data from form values and preserves historical fields according to role capabilities. The UI retains report controls and numeric input validation.
+The `assets/js/shift-report-serialization.js` module builds flexible report data from form values, preserves historical fields according to role capabilities, and applies shared report coverage rules. The UI retains report controls and numeric input validation.
 
 The `assets/js/shift-record.js` module assembles shift records from form values and supplied workplace context, preserving legacy fields and report compatibility values. The UI retains form reading and validation.
 

@@ -76,6 +76,31 @@ describe("Single-shift report coverage", () => {
         expect(app.savedShifts()[0].reports[0].foodSales).toBe(100);
     }));
 
+    test("replacing a strict whole report clears old coverage flags without losing amounts", () => withApp({
+        shifts: [makeShift({ reports: [
+            { id: "generic-1", label: "Whole", coverage: "whole", strictWhole: true, foodSales: 100 },
+            { id: "generic-2", label: "Later", coverage: "part", afterWhole: true, foodSales: 20 },
+        ] })],
+    }, (app) => {
+        app.openView("previous-shifts");
+        app.element(".edit-shift").click();
+        app.element("#add-flexible-report").click();
+        const report = app.element("#flexible-report-list").lastElementChild;
+        report.querySelector('[data-report-field="foodSales"]').value = "200";
+        report.querySelector("[data-report-next]").click();
+        const whole = report.querySelector('[data-report-scope] input[value="whole"]');
+        whole.checked = true;
+        app.fire(whole, "change");
+        report.querySelector("[data-scope-next]").click();
+        app.fire(app.element("#shift-form"), "submit");
+        const reports = app.savedShifts()[0].reports;
+        expect(reports.map((item) => item.coverage)).toEqual(["reference", "part", "whole"]);
+        expect(reports[0].strictWhole).toBeUndefined();
+        expect(reports[0].foodSales).toBe(100);
+        expect(reports[1].afterWhole).toBeUndefined();
+        expect(reports[1].foodSales).toBe(20);
+    }));
+
     const check = ({ fire }, box) => {
         box.checked = true;
         fire(box, "change");

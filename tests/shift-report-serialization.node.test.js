@@ -5,7 +5,7 @@ import "../assets/js/shift-normalization.js";
 import "../assets/js/shift-report-serialization.js";
 
 const { reportAmountFields } = globalThis.ShiftNormalization;
-const { serialize } = globalThis.ShiftReportSerialization;
+const { serialize, selectCoverage } = globalThis.ShiftReportSerialization;
 const allCapabilities = { tracksSales: true, receivesTips: true, tipsOut: true, receivesTipOut: true };
 const noCapabilities = { tracksSales: false, receivesTips: false, tipsOut: false, receivesTipOut: false };
 
@@ -87,4 +87,34 @@ test("handles independent capabilities and report availability", () => {
     const unavailable = serialize(input({ noSales: true, noTips: true }), { capabilities: allCapabilities });
     assert.equal(unavailable.noSales, true);
     assert.equal(unavailable.noTips, true);
+});
+
+test("replacing a whole report retains other data and resets coverage flags", () => {
+    const reports = [
+        { coverage: "whole", strictWhole: true, afterWhole: false, foodSales: 100 },
+        { coverage: "part", strictWhole: false, afterWhole: true, foodSales: 20 },
+        { coverage: "part", strictWhole: true, afterWhole: true, foodSales: 200 },
+    ];
+    const original = structuredClone(reports);
+    assert.deepEqual(selectCoverage(reports, 2, "whole"), [
+        { coverage: "reference", strictWhole: false, afterWhole: false, foodSales: 100 },
+        { coverage: "part", strictWhole: false, afterWhole: false, foodSales: 20 },
+        { coverage: "whole", strictWhole: true, afterWhole: false, foodSales: 200 },
+    ]);
+    assert.deepEqual(reports, original);
+});
+
+test("part coverage checks other whole reports while reference preserves flags", () => {
+    const reports = [
+        { coverage: "whole", strictWhole: true, afterWhole: true },
+        { coverage: "part", strictWhole: false, afterWhole: false },
+    ];
+    assert.equal(selectCoverage(reports, 1, "part")[1].afterWhole, true);
+    assert.equal(selectCoverage(reports, 0, "part")[0].afterWhole, false);
+    assert.deepEqual(selectCoverage(reports, 0, "reference"), [
+        { coverage: "reference", strictWhole: true, afterWhole: true },
+        reports[1],
+    ]);
+    assert.throws(() => selectCoverage(reports, -1, "part"), RangeError);
+    assert.throws(() => selectCoverage(reports, 0, "unknown"), RangeError);
 });
