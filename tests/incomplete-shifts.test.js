@@ -15,9 +15,9 @@ function importBackup(harness, backup) {
 describe("Incomplete shifts", () => {
     test("checks break ranges only when both shift clock times are available", () => withApp(({ win }) => {
         const partial = { breakStart: "12:00", breakEnd: "12:00" };
-        expect(win.validatePartialShiftData(partial)).toEqual([]);
+        expect(win.ShiftValidation.validatePartialShiftData(partial)).toEqual([]);
         const completeTimes = { ...partial, clockIn: "09:00", clockOut: "17:00" };
-        expect(win.validatePartialShiftData(completeTimes).map((issue) => issue.field)).toEqual(["breakEnd"]);
+        expect(win.ShiftValidation.validatePartialShiftData(completeTimes).map((issue) => issue.field)).toEqual(["breakEnd"]);
     }));
 
     test("marks complete shifts as complete", () => withApp({

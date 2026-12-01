@@ -47,10 +47,10 @@ Serve the project directory with a static web server, then open `/tests/` in the
 Headless calculation and foundation tests use Node's built-in test runner (Node 22.7 or newer), without third-party packages:
 
 ```powershell
-node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js
+node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js
 ```
 
-These tests cover shift calculations, time-validation, shift presentation, dashboard summaries, shift-history filtering and sorting, CSV generation, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
+These tests cover shift calculations and validation, shift presentation, dashboard summaries, shift-history filtering and sorting, CSV generation, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
 
 ## Refactor foundation
 
@@ -79,6 +79,8 @@ The `assets/js/shift-history.js` module owns pure shift filtering and sorting fo
 The `assets/js/dashboard-summary.js` module calculates dashboard totals and local week and month ranges. The UI retains formatting and rendering; incomplete shifts remain excluded from summaries.
 
 The `assets/js/shift-presentation.js` module provides shared report-status, worked-period, and overnight-display helpers for the UI and CSV export.
+
+The `assets/js/shift-validation.js` module identifies missing fields and validates times for partial shifts. The UI supplies the current workplace mode and retains guided-entry and full-form validation.
 
 The `assets/js/shift-csv.js` module builds CSV content and filenames, reusing shared presentation helpers and the workplace lookup supplied by the UI. The UI retains the download and status message.
 

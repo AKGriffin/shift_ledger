@@ -4,6 +4,7 @@ const { toLocalDateString } = window.DashboardSummary;
 const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport, validateBreakRange, validateTimePairs } = window.ShiftMath;
 const { createShiftId, getNotes, normalizeImportedShift, dedupeShiftIds, capabilityForField, reportAmountFields, salesAmountFields, tipAmountFields } = window.ShiftNormalization;
 const { formatReportFieldName, getReportStatus, getShiftLabel, getWorkedPeriodLabels, isOvernightBreak, isOvernightShift } = window.ShiftPresentation;
+const { hasWorkedPeriodOrLegacyDouble, validatePartialShiftData } = window.ShiftValidation;
 const CARD_BREAKDOWN_SELECTORS = {
     foodSales: ".card-food-sales",
     bawSales: ".card-baw-sales",
@@ -2652,23 +2653,7 @@ function validateShift(shift, allowPartial = false) {
 }
 
 function getIncompleteFields(shift) {
-    const missing = [];
-
-    if (isWorkplaceMode() && (shift.workplaceId || shift.roleId || !shift.job)) {
-        if (!shift.workplaceId) missing.push("Workplace");
-        if (!shift.roleId) missing.push("Role");
-    } else if (!shift.job) {
-        missing.push("Job");
-    }
-
-    if (!hasWorkedPeriodOrLegacyDouble(shift)) missing.push("Worked period");
-    if (!shift.clockIn) missing.push("Clock in");
-    if (!shift.clockOut) missing.push("Clock out");
-
-    if (shift.breakStart && !shift.breakEnd) missing.push("Break end");
-    if (shift.breakEnd && !shift.breakStart) missing.push("Break start");
-
-    return missing;
+    return window.ShiftValidation.getIncompleteFields(shift, isWorkplaceMode());
 }
 
 function getMissingFieldsText(shift) {
@@ -2679,14 +2664,6 @@ function getMissingFieldsText(shift) {
 
 function isShiftIncomplete(shift) {
     return getIncompleteFields(shift).length > 0;
-}
-
-function validatePartialShiftData(shift) {
-    const issues = validateTimePairs(shift);
-    if (shift.clockIn && shift.clockOut && shift.breakStart && shift.breakEnd) {
-        issues.push(...validateBreakRange(shift));
-    }
-    return issues;
 }
 
 function showValidationErrors(issues, shouldFocus = true) {
@@ -4661,14 +4638,6 @@ function getMealPeriodCompatibilityValue(periods) {
     }
     const label = periods[0];
     return ["Lunch", "Dinner"].includes(label) ? label : "Other";
-}
-
-function hasWorkedPeriodOrLegacyDouble(shift) {
-    if (Array.isArray(shift.workedPeriods)) {
-        return shift.workedPeriods.some((label) => typeof label === "string" && label.trim())
-            || (shift.mealPeriod === "Double" && shift.workedPeriods.length === 0);
-    }
-    return Boolean(shift.mealPeriod);
 }
 
 function updateWorkedPeriodFields() {
