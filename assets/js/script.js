@@ -4370,43 +4370,18 @@ function readFlexibleReports() {
     const existing = getEditingShift()?.reports;
     return [...flexibleReportList.children].map((node) => {
         const old = Array.isArray(existing) ? existing.find((report) => report.id === node.dataset.reportPeriod) : null;
-        const report = {
+        return window.ShiftReportSerialization.serialize({
             id: node.dataset.reportPeriod,
-            label: node.querySelector('[data-report-field="label"]').value.trim(),
+            label: node.querySelector('[data-report-field="label"]').value,
             coverage: node.querySelector('[data-report-field="coverage"]').value,
-        };
-        if (report.coverage === "whole" && node.querySelector('[data-report-field="strictWhole"]').checked) {
-            report.strictWhole = true;
-        }
-        if (report.coverage === "part" && node.querySelector('[data-report-field="afterWhole"]').checked) {
-            report.afterWhole = true;
-        }
-        reportAmountFields.forEach((field) => {
-            const value = node.querySelector(`[data-report-field="${field}"]`).value;
-            if (!capabilityForField(field, capabilities)) {
-                if (old && Object.hasOwn(old, field)) {
-                    report[field] = old[field];
-                }
-            } else if (old && value === "" && !Object.hasOwn(old, field)) {
-                return;
-            } else if (old && value === "" && old[field] === "") {
-                report[field] = "";
-            } else {
-                report[field] = toNumber(value);
-            }
-        });
-        const noSales = capabilities.tracksSales
-            ? node.querySelector('[data-report-field="noSales"]').checked : old ? old.noSales === true : true;
-        const hasTipFields = capabilities.receivesTips || capabilities.tipsOut || capabilities.receivesTipOut;
-        const noTips = hasTipFields
-            ? node.querySelector('[data-report-field="noTips"]').checked : old ? old.noTips === true : true;
-        if (noSales || (old && Object.hasOwn(old, "noSales"))) {
-            report.noSales = noSales;
-        }
-        if (noTips || (old && Object.hasOwn(old, "noTips"))) {
-            report.noTips = noTips;
-        }
-        return report;
+            strictWhole: node.querySelector('[data-report-field="strictWhole"]').checked,
+            afterWhole: node.querySelector('[data-report-field="afterWhole"]').checked,
+            amounts: Object.fromEntries(reportAmountFields.map((field) => [
+                field, node.querySelector(`[data-report-field="${field}"]`).value,
+            ])),
+            noSales: node.querySelector('[data-report-field="noSales"]').checked,
+            noTips: node.querySelector('[data-report-field="noTips"]').checked,
+        }, { capabilities, existing: old });
     });
 }
 
@@ -4693,11 +4668,6 @@ function formatClockOut(shift) {
 
 function formatBreakEnd(shift) {
     return `${formatTime(shift.breakEnd)}${isOvernightBreak(shift) ? " (next day)" : ""}`;
-}
-
-function toNumber(value) {
-    const parsed = Number.parseFloat(value);
-    return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function formatInputAmount(value) {
