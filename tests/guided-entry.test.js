@@ -96,6 +96,29 @@ describe("Guided entry flow", () => {
         expect(doc.querySelector("#add-report-baw-sales").value).toBe("17.50");
     }));
 
+    test("restores the report question after skipped sales and can navigate back", () => withApp(async (app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        app.element("#add-flexible-report").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-no-sales").checked = true;
+        app.fire(app.element("#add-report-no-sales"), "change");
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-cc-tips").value = "17.50";
+        app.fire(app.element("#add-report-cc-tips"), "input");
+        const loaded = new Promise((resolve) => app.frame.addEventListener("load", resolve, { once: true }));
+        app.win.location.reload();
+        await loaded;
+        const doc = app.frame.contentDocument;
+        expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("cc tips");
+        expect(doc.querySelector("#add-report-no-sales").checked).toBe(true);
+        expect(doc.querySelector("#add-report-cc-tips").value).toBe("17.50");
+        doc.querySelector("#add-report-back").click();
+        expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("tips numbers");
+    }));
+
     test("counts later reports and replaces earlier whole-shift reports", () => withApp((app) => {
         app.openView("new-shift", { entryMode: "guided" });
         advanceToReports(app);

@@ -672,33 +672,25 @@ function resetReportDialog() {
 }
 
 function getReportDialogSteps() {
-    const steps = [
-        { selector: "#add-report-label", prompt: "What would you like to call this report?" },
-        { selector: "#add-report-coverage", prompt: "How should we count this report?" },
-    ];
-    const capabilities = reportDialogState.capabilities;
-    if (capabilities.tracksSales) {
-        steps.push({ selector: "#add-report-no-sales", prompt: "Do you have sales numbers for this report?" });
-        if (!document.getElementById("add-report-no-sales").checked) {
-            ["baw-sales", "food-sales", "liquor-sales", "na-sales", "additional-sales"].forEach((field) => {
-                steps.push({ selector: `#add-report-${field}`, prompt: `What are the ${document.querySelector(`#add-report-${field}`).closest("label").querySelector("span").textContent.toLowerCase()} sales?` });
-            });
+    const prompts = {
+        label: "What would you like to call this report?",
+        coverage: "How should we count this report?",
+        "sales-availability": "Do you have sales numbers for this report?",
+        "tips-availability": "Do you have tips numbers for this report?",
+    };
+    return window.ShiftReportSteps.getSteps({
+        capabilities: reportDialogState.capabilities,
+        noSales: document.getElementById("add-report-no-sales").checked,
+        noTips: document.getElementById("add-report-no-tips").checked,
+    }).map(({ field, kind }) => {
+        const selector = `#add-report-${field}`;
+        let prompt = prompts[kind];
+        if (kind === "sales-amount" || kind === "tips-amount") {
+            const label = document.querySelector(selector).closest("label").querySelector("span").textContent.toLowerCase();
+            prompt = kind === "sales-amount" ? `What are the ${label} sales?` : `What is the ${label} amount?`;
         }
-    }
-    if (capabilities.receivesTips || capabilities.tipsOut || capabilities.receivesTipOut) {
-        steps.push({ selector: "#add-report-no-tips", prompt: "Do you have tips numbers for this report?" });
-        if (!document.getElementById("add-report-no-tips").checked) {
-            const tipFields = [
-                ["cc-tips", capabilities.receivesTips], ["cash-tips", capabilities.receivesTips],
-                ["auto-gratuity", capabilities.receivesTips], ["tips-paid-out", capabilities.tipsOut],
-                ["tip-out-received", capabilities.receivesTipOut],
-            ];
-            tipFields.filter(([, enabled]) => enabled).forEach(([field]) => {
-                steps.push({ selector: `#add-report-${field}`, prompt: `What is the ${document.querySelector(`#add-report-${field}`).closest("label").querySelector("span").textContent.toLowerCase()} amount?` });
-            });
-        }
-    }
-    return steps;
+        return { selector, prompt };
+    });
 }
 
 function reportDialogShowStep(stepIndex) {

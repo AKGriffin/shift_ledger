@@ -14,6 +14,7 @@ const APP_SHELL = [
     "./assets/js/shift-normalization.js",
     "./assets/js/shift-record.js",
     "./assets/js/shift-report-serialization.js",
+    "./assets/js/shift-report-steps.js",
     "./assets/js/shift-draft-conversion.js",
     "./assets/js/shift-presentation.js",
     "./assets/js/shift-csv.js",
