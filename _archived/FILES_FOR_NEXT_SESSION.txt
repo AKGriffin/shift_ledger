@@ -1,0 +1,262 @@
+================================================================================
+SHIFT LEDGER REFACTOR - FILES FOR NEXT SESSION
+================================================================================
+
+✅ TASK COMPLETE
+   Created comprehensive prompts and documentation for continuing the project
+   in a new chat session. Everything is ready to go!
+
+================================================================================
+WHICH FILE SHOULD YOU USE?
+================================================================================
+
+FASTEST PATH (2 minutes to continue):
+  📄 EXACT_PROMPT_TO_COPY.md
+  
+  What to do:
+  1. Open EXACT_PROMPT_TO_COPY.md
+  2. Copy content between "START COPYING HERE" and "STOP COPYING HERE"
+  3. Open NEW Copilot chat
+  4. Paste the content
+  5. Done! Continue work.
+
+RECOMMENDED PATH (5 minutes):
+  📄 QUICK_CONTINUATION_PROMPT.md
+  
+  What to do:
+  1. Open QUICK_CONTINUATION_PROMPT.md
+  2. Copy content between the arrows
+  3. Open NEW Copilot chat
+  4. Paste the prompt
+  5. Tell new session: Phase A, B, or C
+  6. Continue work.
+
+COMPREHENSIVE PATH (10 minutes):
+  📄 CONTINUE_SESSION_PROMPT.md
+  
+  What to do:
+  1. Open CONTINUE_SESSION_PROMPT.md
+  2. Copy relevant section
+  3. Open NEW Copilot chat
+  4. Paste the prompt
+  5. Continue work with detailed context.
+
+================================================================================
+SUPPORTING DOCUMENTATION (read these for reference)
+================================================================================
+
+BEFORE STARTING NEW SESSION:
+  📄 HOW_TO_CONTINUE.md
+     └─ 2-minute guide on how to use the prompts
+
+UNDERSTANDING THE PROJECT:
+  📄 README_REFACTOR_STATUS.md (5 min read)
+     └─ Quick overview of current state
+  
+  📄 QUICK_REFERENCE.md
+     └─ Commands, patterns, troubleshooting
+  
+  📄 SESSION_SUMMARY.md
+     └─ What was completed this session
+
+DETAILED REFERENCE:
+  📄 CURRENT_STATUS.md
+     └─ Full status report with test results
+  
+  📄 REFACTOR_NEXT_STEPS.md
+     └─ Detailed breakdown of Phases 1-6
+  
+  📄 REFACTOR_DOCUMENTATION_INDEX.md
+     └─ Navigation guide for all documentation
+
+OFFICIAL PROJECT DOCS (read these for deep understanding):
+  📄 shift_ledger/REFACTOR_PLAN.md
+     └─ Complete refactor strategy and principles
+  
+  📄 shift_ledger/README.md (lines 71+)
+     └─ Architecture guide for every module
+  
+  📄 shift_ledger/ROADMAP.md
+     └─ Product features and future direction
+
+================================================================================
+FILE LOCATIONS
+================================================================================
+
+All new files are in:
+  C:\Users\DEV\Documents\shift_ledger\
+
+Main project is in:
+  C:\Users\DEV\Documents\shift_ledger\shift_ledger\
+
+================================================================================
+QUICK START INSTRUCTIONS
+================================================================================
+
+STEP 1: Read (optional, 2 min)
+  Open: HOW_TO_CONTINUE.md
+  Purpose: Understand what to do next
+
+STEP 2: Copy Prompt (1 min)
+  Open: QUICK_CONTINUATION_PROMPT.md
+  Copy: Content between the arrows
+  Save: To clipboard
+
+STEP 3: Start New Chat (1 min)
+  Action: Open NEW Copilot chat session
+  Warning: Do NOT continue current session
+  Purpose: Fresh context for clean handoff
+
+STEP 4: Paste Prompt (1 min)
+  Action: Paste the prompt into new chat
+  Wait: For response with acknowledgment
+  Result: New session has full context
+
+STEP 5: Specify Phase (1 min)
+  Tell: "I want to work on Phase A" (or B/C)
+  Where: A = Browser tests, B = Entry flow, C = Other
+  Result: Ready to begin work
+
+TOTAL TIME: ~5 minutes to have new session with full context!
+
+================================================================================
+THE THREE PHASES
+================================================================================
+
+PHASE A (Recommended, 1-2 hours):
+  Investigate browser test backup-restore failure
+  - Run tests multiple times
+  - Document failures (or success)
+  - Fix if cause is clear
+  - Details: REFACTOR_NEXT_STEPS.md Phase 2 section
+
+PHASE B (Larger scope, 2-4 hours):
+  Map and analyze shift-entry boundary
+  - Document form control flow
+  - Identify extraction opportunities
+  - Plan implementation details
+  - Details: REFACTOR_NEXT_STEPS.md Phase 3 section
+
+PHASE C (Other work):
+  - Commit pending modules
+  - Enhance documentation
+  - Focus on specific area
+  - Specify your choice
+
+================================================================================
+WHAT THE NEW SESSION WILL KNOW
+================================================================================
+
+✅ Current status (Phase 1 complete)
+✅ Test results (180/180 passing)
+✅ What was done (incomplete shifts, bug fixes, extractions)
+✅ What documentation exists
+✅ Three path options (Phase A, B, C)
+✅ How to verify baseline (test command)
+✅ Key principles (preserve, fail safely, small extractions)
+✅ Exactly what to work on
+✅ How to reference previous work
+
+The new session will NOT need to:
+- Read all documentation first
+- Ask what's been done
+- Rediscover the architecture
+- Re-run all tests
+- Wonder what's next
+
+You'll have SEAMLESS CONTINUITY!
+
+================================================================================
+VERIFICATION COMMAND
+================================================================================
+
+After pasting prompt in new session, can run:
+
+cd C:\Users\DEV\Documents\shift_ledger\shift_ledger
+
+node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\shift-draft-conversion.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js tests\shift-report-serialization.node.test.js tests\shift-report-steps.node.test.js tests\shift-role-template.node.test.js tests\shift-worked-periods.node.test.js tests\shift-guided-position.node.test.js tests\shift-record.node.test.js
+
+Expected output: ✅ 180 passing tests (3-4 seconds)
+
+This verifies baseline and gives confidence to proceed.
+
+================================================================================
+KEY PRINCIPLES TO REMEMBER
+================================================================================
+
+From REFACTOR_PLAN.md, these are non-negotiable:
+
+1. PRESERVE EVERYTHING
+   - No feature removal
+   - No schema changes
+   - Keep all workflows
+
+2. FAIL SAFELY
+   - Persist before state change
+   - Keep original bytes on failure
+   - Don't lose data
+
+3. SMALL EXTRACTIONS
+   - One module = one purpose
+   - Each independently testable
+   - Don't extract just for size
+
+4. THOROUGH TESTING
+   - Add regression tests
+   - Don't mask failures
+   - Verify failure paths
+
+5. STOP WHEN DONE
+   - Don't over-extract
+   - Apply exit criteria
+   - Return to product work
+
+================================================================================
+WHAT NOT TO DO
+================================================================================
+
+❌ Don't continue THIS chat session
+   └─ Start a NEW one instead (preserves context better)
+
+❌ Don't skip the prompt
+   └─ It provides critical context
+
+❌ Don't modify the prompt
+   └─ Use it exactly as written
+
+❌ Don't commit changes without asking
+   └─ Per REFACTOR_PLAN.md principles
+
+❌ Don't remove features or change schemas
+   └─ Preservation is a core principle
+
+❌ Don't create wrapper modules without clear purpose
+   └─ Each extraction must have a reason
+
+================================================================================
+NEXT ACTION
+================================================================================
+
+You're ready! Choose your path:
+
+FASTEST:
+  1. Open: EXACT_PROMPT_TO_COPY.md
+  2. Copy content between the markers
+  3. Start NEW chat and paste
+  4. Done!
+
+RECOMMENDED:
+  1. Open: HOW_TO_CONTINUE.md (skim, 2 min)
+  2. Open: QUICK_CONTINUATION_PROMPT.md
+  3. Copy content between the arrows
+  4. Start NEW chat and paste
+  5. Specify phase A/B/C
+  6. Continue working!
+
+That's it. You're ready to continue the project!
+
+================================================================================
+Last Updated: 2026-12-01
+Status: ✅ READY TO CONTINUE
+Next Step: Copy prompt → Start new chat → Paste → Continue work
+================================================================================

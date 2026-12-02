@@ -370,6 +370,16 @@ describe("Guided and manual entry", () => {
         expect(harness.elements("#shift-label-suggestions option").map((option) => option.value)).toContain("Lunch");
     }));
 
+    test("worked period values preserve entry order and ignore blank rows", () => withApp((harness) => {
+        harness.openView("new-shift");
+        harness.element("#shift-other-label").value = " Brunch ";
+        harness.element("#add-worked-period").click();
+        harness.element("#worked-period-2").value = " ";
+        harness.element("#add-worked-period").click();
+        harness.element("#worked-period-3").value = " Closing ";
+        expect(harness.win.readFormValues().workedPeriods).toEqual(["Brunch", "Closing"]);
+    }));
+
     test("retains the designation when editing an older Other shift without a label", () => withApp({
         shifts: [makeShift({ mealPeriod: "Other" })],
     }, ({ element, openView, submitForm, savedShifts }) => {

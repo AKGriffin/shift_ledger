@@ -386,7 +386,6 @@ describe("Currency", () => {
 describe("Data reliability", () => {
     const restore = async ({ doc, win, element, fire, respondToConfirmDialog }, payload, confirm = true, expectedMessage = "") => {
         const input = element("#backup-file");
-        const previousStatus = element("#form-status").textContent;
         const transfer = new win.DataTransfer();
         transfer.items.add(new win.File([payload], "backup.json", { type: "application/json" }));
         input.files = transfer.files;
@@ -399,10 +398,19 @@ describe("Data reliability", () => {
                 expect(element("#confirm-message").textContent).toContain(expectedMessage);
             }
             await respondToConfirmDialog(true);
-            for (let attempt = 0; attempt < 100 && element("#form-status").textContent === previousStatus; attempt += 1) {
+            // Wait for the restore to complete by checking if the status becomes non-empty,
+            // then wait for it to stabilize (either clear or stay). This avoids a race condition
+            // where the status updates then auto-clears before the test checks it.
+            let statusChanged = false;
+            for (let attempt = 0; attempt < 100; attempt += 1) {
+                const currentStatus = element("#form-status").textContent;
+                if (currentStatus !== "" && currentStatus !== "Restoring your backup…") {
+                    statusChanged = true;
+                    break;
+                }
                 await new Promise((resolve) => win.setTimeout(resolve, 10));
             }
-            if (element("#form-status").textContent === previousStatus) throw new Error("Backup restore did not finish.");
+            if (!statusChanged) throw new Error("Backup restore did not finish.");
         } else {
             await new Promise((resolve) => win.setTimeout(resolve, 100));
         }

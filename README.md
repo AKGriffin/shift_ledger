@@ -38,7 +38,7 @@ The service worker caches the app shell and static assets, including the standal
 
 ## Project direction
 
-See [ROADMAP.md](./ROADMAP.md) for planned improvements and the longer-term direction for workplaces, roles, and shift templates. Use GitHub Issues to track detailed bug reports and implementation work.
+See [ROADMAP.md](./ROADMAP.md) for planned improvements and the longer-term direction for workplaces, roles, and shift templates. The [refactor plan](./REFACTOR_PLAN.md) records current architecture work and links to the preserved historical plans. Use GitHub Issues to track detailed bug reports and implementation work.
 
 ## Tests
 
@@ -47,7 +47,7 @@ Serve the project directory with a static web server, then open `/tests/` in the
 Headless calculation and foundation tests use Node's built-in test runner (Node 22.7 or newer), without third-party packages:
 
 ```powershell
-node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\shift-draft-conversion.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js tests\shift-report-serialization.node.test.js tests\shift-report-steps.node.test.js tests\shift-role-template.node.test.js tests\shift-record.node.test.js
+node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\workplaces.node.test.js tests\settings.node.test.js tests\app-data.node.test.js tests\store.node.test.js tests\storage-adapter.node.test.js tests\shift-loading.node.test.js tests\backup.node.test.js tests\shift-repository.node.test.js tests\shift-draft-repository.node.test.js tests\shift-draft-conversion.node.test.js tests\workplace-shift-linking.node.test.js tests\shift-history.node.test.js tests\shift-form-history.node.test.js tests\dashboard-summary.node.test.js tests\shift-csv.node.test.js tests\shift-presentation.node.test.js tests\shift-validation.node.test.js tests\shift-report-serialization.node.test.js tests\shift-report-steps.node.test.js tests\shift-role-template.node.test.js tests\shift-worked-periods.node.test.js tests\shift-guided-position.node.test.js tests\shift-record.node.test.js
 ```
 
 These tests cover shift calculations and validation, shift presentation, dashboard summaries, shift-history filtering and sorting, CSV generation, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
@@ -90,6 +90,10 @@ The `assets/js/shift-report-steps.js` module selects report-dialog questions bas
 
 The `assets/js/shift-role-template.js` module selects role-template defaults for empty shift fields. The UI retains form updates, worked-period handling, and feedback.
 
+The `assets/js/shift-worked-periods.js` module resolves form values and builds worked-period suggestions while retaining legacy meal-period fallbacks. The UI retains input rows and rendering.
+
+The `assets/js/shift-guided-position.js` module resolves the current guided question and restores saved positions as visible questions change. The UI retains navigation and rendering.
+
 The `assets/js/shift-record.js` module assembles shift records from form values and supplied workplace context, preserving legacy fields and report compatibility values. The UI retains form reading and validation.
 
 The `assets/js/shift-csv.js` module builds CSV content and filenames, reusing shared presentation helpers and the workplace lookup supplied by the UI. The UI retains the download and status message.
@@ -123,6 +127,7 @@ CSV exports include all saved shifts. Flexible reports for both single and doubl
 ├── index.html
 ├── manifest.webmanifest
 ├── ROADMAP.md
+├── REFACTOR_PLAN.md
 ├── sw.js
 ├── assets/
 │   ├── css/
@@ -132,20 +137,28 @@ CSV exports include all saved shifts. Flexible reports for both single and doubl
 │   │   ├── icon-192.png
 │   │   └── icon-512.png
 │   └── js/
-│       ├── script.js
-│       ├── shift-math.js
-│       └── workplaces.js
+│       ├── script.js                        (main app UI coordinator)
+│       ├── app-*.js                         (PWA, updates, navigation)
+│       ├── shift-*.js                       (extracted shift logic)
+│       ├── shift-report-*.js                (report and validation)
+│       ├── shift-guided-position.js         (guided entry position tracking)
+│       ├── shift-worked-periods.js          (worked period suggestions)
+│       ├── store*.js, shift-store.js        (data store)
+│       ├── shift-repository.js              (shift persistence)
+│       ├── shift-draft-*.js                 (form draft storage)
+│       ├── workplaces.js, settings.js       (settings persistence)
+│       ├── backup.js                        (backup/restore)
+│       ├── storage/
+│       │   ├── adapter.js
+│       │   ├── local-storage-adapter.js
+│       │   └── local-storage-core.js
+│       └── json-*.js                        (data format helpers)
 ├── tests/
-│   ├── app-harness.js
-│   ├── assert.js
-│   ├── double-shifts.test.js
-│   ├── history.test.js
-│   ├── index.html
-│   ├── layout.test.js
-│   ├── run-tests.js
-│   ├── settings.test.js
-│   ├── shift-form.test.js
-│   ├── shift-math.node.test.js
-│   └── workplaces.test.js
+│   ├── index.html                           (browser test runner)
+│   ├── run-tests.js                         (browser test loader)
+│   ├── app-harness.js                       (browser test helpers)
+│   ├── assert.js                            (custom test framework)
+│   ├── *.test.js                            (browser workflow tests)
+│   └── *.node.test.js                       (Node.js headless tests)
 └── README.md
 ```

@@ -124,7 +124,7 @@ const fields = {
     date: document.getElementById("shift-date"),
     mealPeriod: document.getElementById("shift-meal-period"),
     shiftLabel: document.getElementById("shift-other-label"),
-    workedPeriods: document.getElementById("shift-other-label"),
+    workedPeriods: document.getElementById("shift-meal-period"),
     job: document.getElementById("shift-job"),
     workplace: document.getElementById("shift-workplace"),
     role: document.getElementById("shift-role"),
@@ -189,6 +189,77 @@ const weekStartSetting = document.getElementById("setting-week-start");
 const zeroDetailsSetting = document.getElementById("setting-zero-details");
 const currencySetting = document.getElementById("setting-currency");
 const dashboardCustomizeDialog = document.getElementById("dashboard-customize-dialog");
+
+// Dashboard Coordinator instance with callbacks for rendering
+const dashboardCoordinator = window.DashboardCoordinator.create({
+    getSettings: () => state.settings,
+    getShifts: () => state.shifts,
+    onDashboardUpdate: (data) => {
+        const { totals, recent } = data;
+        statEls.totalShifts.textContent = String(totals.shifts);
+        statEls.totalHours.textContent = formatDuration(totals.hours);
+        statEls.totalSales.textContent = formatCurrency(totals.sales);
+        statEls.totalTips.textContent = formatCurrency(totals.tips);
+
+        if (recent.length === 0) {
+            recentShiftsEl.replaceChildren(createEmptyState("No shifts logged yet. Add your first shift to get started."));
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        recent.forEach((shift) => {
+            const item = document.createElement("div");
+            item.className = "recent-item";
+
+            const details = document.createElement("div");
+            const date = document.createElement("strong");
+            date.textContent = formatDate(shift.date);
+            const description = document.createElement("span");
+            description.textContent = `${shift.job} · ${getShiftLabel(shift)}${getRecentReportNote(shift)}`;
+            details.append(date, description);
+
+            const metrics = document.createElement("div");
+            metrics.className = "recent-metrics";
+            metrics.hidden = !state.settings.dashboard.stats.sales && !state.settings.dashboard.stats.tips;
+            [
+                ["sales", "Sales", getSalesTotal(shift)],
+                ["tips", "Net tips", getNetTips(shift)],
+            ].filter(([key]) => state.settings.dashboard.stats[key]).forEach(([key, label, amount]) => {
+                const metric = document.createElement("div");
+                metric.className = "recent-metric";
+                const metricLabel = document.createElement("small");
+                metricLabel.textContent = label;
+                const metricValue = document.createElement("strong");
+                metricValue.textContent = formatReportAmount(shift, amount, key);
+                metric.append(metricLabel, metricValue);
+                metrics.appendChild(metric);
+            });
+
+            item.append(details, metrics);
+            fragment.appendChild(item);
+        });
+        recentShiftsEl.replaceChildren(fragment);
+    },
+    onPeriodUpdate: (data) => {
+        const { week, month } = data;
+        const weekLabel = week.label;
+        weekDateRange.closest(".period-card").querySelector(".eyebrow").textContent = weekLabel;
+        weekDateRange.textContent = `${formatDate(week.from)} – ${formatDate(week.to)}`;
+        monthDateRange.textContent = `${formatDate(month.from)} – ${formatDate(month.to)}`;
+        renderPeriodSummary(weekSummary, week);
+        renderPeriodSummary(monthSummary, month);
+    },
+    onPreferencesApplied: (prefs) => {
+        document.querySelectorAll("[data-dashboard-section]").forEach((section) => {
+            const hasMetrics = section.dataset.dashboardSection === "totals"
+                || section.dataset.dashboardSection === "periods";
+            section.hidden = !prefs.visibleSections[section.dataset.dashboardSection];
+        });
+        document.querySelectorAll("[data-dashboard-stat]").forEach((stat) => {
+            stat.hidden = !prefs.visibleStats[stat.dataset.dashboardStat];
+        });
+    },
+});
 const workplaceList = document.getElementById("workplace-list");
 const workplaceEmpty = document.getElementById("workplace-empty");
 const nameDialog = document.getElementById("name-dialog");
@@ -1445,12 +1516,7 @@ function renderEntryMode() {
     if (steps.length === 0) {
         return;
     }
-    let index = guidedStep.review
-        ? steps.length
-        : guidedStep.element ? steps.indexOf(guidedStep.element) : guidedStep.index;
-    if (index < 0 || index > steps.length) {
-        index = Math.min(guidedStep.index, steps.length);
-    }
+    const index = window.ShiftGuidedPosition.currentIndex(steps, guidedStep);
     const review = shiftFormProgress.details && (guidedStep.review || index === steps.length);
     const current = review ? null : steps[index];
     guidedStep = { element: current, index: review ? steps.length : index, review };
@@ -1776,13 +1842,7 @@ function restoreShiftDraft(draft) {
 
     if (draft.mode === "guided") {
         const steps = getGuidedSteps();
-        const savedIndex = steps.findIndex((step) => step.id === draft.step.id);
-        const index = savedIndex >= 0
-            ? savedIndex
-            : Math.min(draft.step.index, steps.length);
-        guidedStep = draft.step.review && shiftFormProgress.details
-            ? { element: null, index: steps.length, review: true }
-            : { element: steps[index] || null, index };
+        guidedStep = window.ShiftGuidedPosition.restore(steps, draft.step, shiftFormProgress.details);
     }
 
     shiftFormDirty = true;
@@ -1880,12 +1940,7 @@ function moveGuidedStep(direction) {
         return;
     }
     const steps = getGuidedSteps();
-    let current = guidedStep.review
-        ? steps.length
-        : guidedStep.element ? steps.indexOf(guidedStep.element) : guidedStep.index;
-    if (current < 0 || current > steps.length) {
-        current = Math.min(guidedStep.index, steps.length);
-    }
+    const current = window.ShiftGuidedPosition.currentIndex(steps, guidedStep);
     if (direction < 0 && current === 0) {
         if (shiftFormDirty) {
             cancelShiftEntry();
@@ -2578,69 +2633,11 @@ function clearValidationErrors() {
 }
 
 function renderDashboard() {
-    applyDashboardPreferences();
-    const totals = window.DashboardSummary.summarizeShifts(state.shifts);
-
-    statEls.totalShifts.textContent = String(totals.shifts);
-    statEls.totalHours.textContent = formatDuration(totals.hours);
-    statEls.totalSales.textContent = formatCurrency(totals.sales);
-    statEls.totalTips.textContent = formatCurrency(totals.tips);
-
-    renderPeriodSummaries();
-
-    const recent = state.shifts.filter((shift) => !shift.isIncomplete).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3);
-
-    if (recent.length === 0) {
-        recentShiftsEl.replaceChildren(createEmptyState("No shifts logged yet. Add your first shift to get started."));
-        return;
-    }
-
-    const fragment = document.createDocumentFragment();
-    recent.forEach((shift) => {
-        const item = document.createElement("div");
-        item.className = "recent-item";
-
-        const details = document.createElement("div");
-        const date = document.createElement("strong");
-        date.textContent = formatDate(shift.date);
-        const description = document.createElement("span");
-        description.textContent = `${shift.job} · ${getShiftLabel(shift)}${getRecentReportNote(shift)}`;
-        details.append(date, description);
-
-        const metrics = document.createElement("div");
-        metrics.className = "recent-metrics";
-        metrics.hidden = !state.settings.dashboard.stats.sales && !state.settings.dashboard.stats.tips;
-        [
-            ["sales", "Sales", getSalesTotal(shift)],
-            ["tips", "Net tips", getNetTips(shift)],
-        ].filter(([key]) => state.settings.dashboard.stats[key]).forEach(([key, label, amount]) => {
-            const metric = document.createElement("div");
-            metric.className = "recent-metric";
-            const metricLabel = document.createElement("small");
-            metricLabel.textContent = label;
-            const metricValue = document.createElement("strong");
-            metricValue.textContent = formatReportAmount(shift, amount, key);
-            metric.append(metricLabel, metricValue);
-            metrics.appendChild(metric);
-        });
-
-        item.append(details, metrics);
-        fragment.appendChild(item);
-    });
-    recentShiftsEl.replaceChildren(fragment);
+    dashboardCoordinator.renderDashboard();
 }
 
 function applyDashboardPreferences() {
-    const hasSelectedStats = DASHBOARD_STATS.some((key) => state.settings.dashboard.stats[key]);
-    document.querySelectorAll("[data-dashboard-section]").forEach((section) => {
-        const hasMetrics = section.dataset.dashboardSection === "totals"
-            || section.dataset.dashboardSection === "periods";
-        section.hidden = !state.settings.dashboard.sections[section.dataset.dashboardSection]
-            || (hasMetrics && !hasSelectedStats);
-    });
-    document.querySelectorAll("[data-dashboard-stat]").forEach((stat) => {
-        stat.hidden = !state.settings.dashboard.stats[stat.dataset.dashboardStat];
-    });
+    dashboardCoordinator.applyPreferences();
 }
 
 function renderPreviousShifts() {
@@ -2804,14 +2801,7 @@ function buildShiftCardNode(shift) {
 }
 
 function renderPeriodSummaries() {
-    const { week, month } = window.DashboardSummary.getPeriodRanges(new Date(), state.settings.weekStartsOn);
-
-    const weekLabel = state.settings.weekStartsOn === "sunday" ? "Sunday to Saturday" : "Monday to Sunday";
-    weekDateRange.closest(".period-card").querySelector(".eyebrow").textContent = weekLabel;
-    weekDateRange.textContent = `${formatDate(week.from)} – ${formatDate(week.to)}`;
-    monthDateRange.textContent = `${formatDate(month.from)} – ${formatDate(month.to)}`;
-    renderPeriodSummary(weekSummary, week);
-    renderPeriodSummary(monthSummary, month);
+    dashboardCoordinator.renderPeriodSummaries();
 }
 
 function renderPeriodSummary(container, range) {
@@ -4374,17 +4364,8 @@ function selectedRoleCapabilities() {
 }
 
 function updateShiftLabelSuggestions() {
-    const defaults = ["Lunch", "Dinner", "Brunch", "Overnight", "Late night", "Catering", "Event"];
-    const used = (state.shifts || []).map((shift) => shift.shiftLabel)
-        .filter((label) => typeof label === "string" && label.trim());
     const workplace = state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value);
-    const seen = new Set();
-    const options = [...used, ...(workplace?.labelSuggestions || []), ...defaults].filter((label) => {
-        const key = label.trim().toLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
+    const options = window.ShiftWorkedPeriods.getSuggestions(state.shifts || [], workplace);
     document.getElementById("shift-label-suggestions").replaceChildren(...options.map((label) => {
         const option = document.createElement("option");
         option.value = label;
@@ -4393,20 +4374,9 @@ function updateShiftLabelSuggestions() {
 }
 
 function getWorkedPeriodValues() {
-    const labels = [...workedPeriodList.querySelectorAll("[data-worked-period]")]
-        .map((input) => input.value.trim())
-        .filter(Boolean);
-    if (labels.length) {
-        return labels;
-    }
-    if (fields.mealPeriod.value === "Double") {
-        return [];
-    }
-    if (fields.mealPeriod.value === "Other") {
-        const label = fields.shiftLabel.value.trim();
-        return label ? [label] : [];
-    }
-    return ["Lunch", "Dinner"].includes(fields.mealPeriod.value) ? [fields.mealPeriod.value] : [];
+    const values = [...workedPeriodList.querySelectorAll("[data-worked-period]")]
+        .map((input) => input.value);
+    return window.ShiftWorkedPeriods.getValues(values, fields.mealPeriod.value, fields.shiftLabel.value);
 }
 
 function updateWorkedPeriodFields() {

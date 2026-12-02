@@ -1,5 +1,5 @@
 import { describe, expect, test } from "./assert.js";
-import { withApp } from "./app-harness.js";
+import { SHIFT_DRAFT_STORAGE_KEY, withApp } from "./app-harness.js";
 
 function advanceToReports(app) {
     for (let i = 0; i < 20; i += 1) {
@@ -94,6 +94,20 @@ describe("Guided entry flow", () => {
         expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("beer");
         expect(doc.querySelector("#add-report-label").value).toBe("Dinner");
         expect(doc.querySelector("#add-report-baw-sales").value).toBe("17.50");
+    }));
+
+    test("restores a guided question by id when the saved index no longer matches", () => withApp(async (app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        const draft = app.savedDraft();
+        draft.step = { id: "guided-notes-question", index: 0, review: false };
+        app.win.localStorage.setItem(SHIFT_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+        const loaded = new Promise((resolve) => app.frame.addEventListener("load", resolve, { once: true }));
+        app.win.location.reload();
+        await loaded;
+        const doc = app.frame.contentDocument;
+        expect(doc.querySelector("#guided-question").textContent).toContain("notes for this shift");
+        expect(doc.querySelector("#guided-notes-question").classList.contains("guided-current")).toBe(true);
     }));
 
     test("restores the report question after skipped sales and can navigate back", () => withApp(async (app) => {
