@@ -38,8 +38,12 @@ The service worker caches the app shell and static assets, including the standal
 
 ## Project direction & current work
 
-**Current Status**: v1.0 Redesign in Progress  
-See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) for the v1.0 vision and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for the detailed 10-phase implementation roadmap.
+**Current Status**: v1.0 Refactoring - Phases 1-5 Complete, Phase 6+ Planning  
+See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) for the v1.0 vision and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for the detailed phase breakdown.
+
+**v1.0 Progress**: 
+- ✅ Phases 0-5: Backend refactoring + modular extraction + integration complete
+- ⏳ Next: Dashboard redesign, Paystubs, Final QA & launch
 
 **v1.0 Focus**: Transform from powerful personal tool into polished, shareable product with professional design, centralized state management, and 90-second shift entry workflow.
 

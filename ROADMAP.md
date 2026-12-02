@@ -20,8 +20,8 @@ Each card reads `**Title** · tags` followed by a short description. Tags: `bug`
 
 ## In progress
 
-**v1.0 Redesign** · Phases 1-10  
-Transformation to professional, maintainable product. Centralized state store, simplified 90-second entry, cloud-ready architecture, modern minimalist design with dark/light themes, WCAG 2.1 AA accessibility. See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for details.
+**v1.0 Redesign** · Phases 6-9 (Phases 0-5 Complete)  
+Transformation to professional, maintainable product. ✅ Core modules extracted and tested. ⏳ Next: Dashboard redesign with Modern Minimalist aesthetic, Paystubs feature, QA, and launch preparation. See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for details.
 
 ---
 

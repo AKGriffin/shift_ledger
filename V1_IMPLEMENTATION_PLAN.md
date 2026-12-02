@@ -1,6 +1,6 @@
 # Shift Ledger v1.0 - Implementation Plan
 
-**Status**: Starting Full Rewrite  
+**Status**: Phase 5 Complete, Phase 6+ Planning  
 **Target**: Ship professional, maintainable product for gig workers  
 **Timeline**: 6-8 weeks (no hard deadline)  
 **Design Direction**: Modern Minimalist + Accessible Dark/Light Themes
@@ -14,15 +14,15 @@
 | Phase | Focus | Duration | Effort | Status |
 |-------|-------|----------|--------|--------|
 | **0** | ✅ DONE: Backend refactoring, 246 tests passing | - | - | ✅ Complete |
-| **1** | Centralized state store + storage layer | 2-3 days | Heavy | ⏳ Next |
-| **2** | Data models + calculators | 2 days | Medium | Pending |
-| **3** | Design system + CSS + components | 2-3 days | Medium | Pending |
-| **4** | Shift entry form (guided + edit, draft, undo) | 2-3 days | Heavy | Pending |
-| **5** | Dashboard, History, Settings views | 2 days | Medium | Pending |
-| **6** | Paystubs (forecast + compare) | 1-2 days | Medium | Pending |
-| **7** | Export/import + PWA caching | 1 day | Light | Pending |
-| **8** | QA, testing, accessibility, documentation | 2-3 days | Heavy | Pending |
-| **9** | Design system review + finalization | 1 day | Light | Pending |
+| **1** | Centralized state store + storage layer | 2-3 days | Heavy | ✅ Complete |
+| **2** | Data models + calculators | 2 days | Medium | ✅ Complete |
+| **3** | Shift Entry Coordinator extraction | 2-3 days | Medium | ✅ Complete |
+| **4** | Dashboard Coordinator extraction | 2 days | Medium | ✅ Complete |
+| **5** | Dashboard Coordinator integration + testing | 1 day | Light | ✅ Complete |
+| **6** | Dashboard redesign (Modern Minimalist) | 2-3 days | Heavy | ⏳ Next |
+| **7** | Paystubs (forecast + compare) | 1-2 days | Medium | Pending |
+| **8** | Export/import + PWA caching | 1 day | Light | Pending |
+| **9** | QA, testing, accessibility, documentation | 2-3 days | Heavy | Pending |
 
 **Total**: 6-8 weeks focused work
 
