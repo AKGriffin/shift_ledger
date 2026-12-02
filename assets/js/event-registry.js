@@ -1,135 +1,170 @@
 /**
- * Event Registry Module
- * Centralized registration of all event listeners
+ * EventRegistry - Centralized event handler registration
+ * Extracted from script.js to provide single point of control for all event handlers
  */
 
-(function() {
-    'use strict';
+import { entryCoordinator } from './entry-coordinator.js';
+import { formController } from './form-controller.js';
+import { viewRenderer } from './view-renderer.js';
+import { getShifts, deleteShift } from './shift-repository.js';
 
-    function registerAllEventHandlers() {
-        registerFormEventHandlers();
-        registerEntryEventHandlers();
-        registerNavigationEventHandlers();
-        registerReportEventHandlers();
-        registerSettingsEventHandlers();
+class EventRegistry {
+  constructor() {
+    this.handlers = new Map();
+    this.initialized = false;
+  }
+
+  /**
+   * Initialize all event handlers
+   */
+  initialize() {
+    if (this.initialized) return;
+
+    this.registerFormEvents();
+    this.registerListEvents();
+    this.registerEntryEvents();
+    this.registerDOMEvents();
+
+    this.initialized = true;
+  }
+
+  /**
+   * Register all form-related events
+   */
+  registerFormEvents() {
+    const form = document.getElementById('shiftForm');
+    if (!form) return;
+
+    // Form input change - mark as dirty
+    form.addEventListener('change', () => {
+      entryCoordinator.markFormDirty();
+    });
+
+    form.addEventListener('input', () => {
+      entryCoordinator.markFormDirty();
+    });
+
+    // Form submission
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const result = await formController.submitForm();
+      if (result.success) {
+        viewRenderer.render();
+        entryCoordinator.exitEntry();
+      } else {
+        formController.showErrors([result.error]);
+      }
+    });
+  }
+
+  /**
+   * Register events for shift list (edit/delete buttons)
+   */
+  registerListEvents() {
+    const shiftList = document.getElementById('shiftList');
+    if (!shiftList) return;
+
+    // Event delegation for edit buttons
+    shiftList.addEventListener('click', (e) => {
+      if (e.target.classList.contains('edit-btn')) {
+        const shiftId = e.target.dataset.shiftId;
+        entryCoordinator.startEditEntry(shiftId);
+      }
+
+      if (e.target.classList.contains('delete-btn')) {
+        const shiftId = e.target.dataset.shiftId;
+        this.handleDeleteShift(shiftId);
+      }
+    });
+  }
+
+  /**
+   * Register entry coordinator state change listeners
+   */
+  registerEntryEvents() {
+    entryCoordinator.subscribe((state) => {
+      viewRenderer.updateUIState(state);
+      viewRenderer.render();
+    });
+  }
+
+  /**
+   * Register other DOM events
+   */
+  registerDOMEvents() {
+    // New entry button
+    const newBtn = document.getElementById('newShiftBtn');
+    if (newBtn) {
+      newBtn.addEventListener('click', () => {
+        entryCoordinator.startNewEntry();
+      });
     }
 
-    function registerFormEventHandlers() {
-        const form = document.getElementById("shift-form");
-        if (!form) return;
-        
-        form.addEventListener("submit", (event) => {
-            if (window.handleFormSubmit) {
-                window.handleFormSubmit(event);
-            }
-        });
-        
-        form.addEventListener("input", (event) => {
-            if (window.handleFormInput) {
-                window.handleFormInput(event);
-            }
-        });
-        
-        form.addEventListener("change", (event) => {
-            if (window.handleFormChange) {
-                window.handleFormChange(event);
-            }
-        });
+    // Cancel entry button
+    const cancelBtn = document.getElementById('cancelEntryBtn');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', () => {
+        if (entryCoordinator.isFormDirty()) {
+          if (!confirm('Discard unsaved changes?')) {
+            return;
+          }
+        }
+        entryCoordinator.exitEntry();
+      });
+    }
+  }
+
+  /**
+   * Handle shift deletion
+   */
+  async handleDeleteShift(shiftId) {
+    if (!confirm('Delete this shift? This cannot be undone.')) {
+      return;
     }
 
-    function registerEntryEventHandlers() {
-        document.getElementById("start-entry-btn")?.addEventListener("click", () => {
-            if (window.startShiftEntry) {
-                window.startShiftEntry();
-            }
-        });
-        
-        document.getElementById("save-shift")?.addEventListener("click", (event) => {
-            event.preventDefault();
-            const form = document.getElementById("shift-form");
-            form?.dispatchEvent(new Event("submit", { bubbles: true }));
-        });
-        
-        document.getElementById("delete-shift")?.addEventListener("click", () => {
-            if (window.showDeleteConfirmation) {
-                window.showDeleteConfirmation();
-            }
-        });
-        
-        document.getElementById("cancel-entry")?.addEventListener("click", () => {
-            if (window.cancelCurrentEntry) {
-                window.cancelCurrentEntry();
-            }
-        });
+    try {
+      await deleteShift(shiftId);
+      viewRenderer.render();
+      entryCoordinator.exitEntry();
+    } catch (error) {
+      viewRenderer.showError(`Failed to delete shift: ${error.message}`);
     }
+  }
 
-    function registerNavigationEventHandlers() {
-        document.getElementById("view-dashboard")?.addEventListener("click", () => {
-            if (window.appNavigation?.showView) {
-                window.appNavigation.showView("dashboard");
-            }
-        });
-        
-        document.getElementById("view-history")?.addEventListener("click", () => {
-            if (window.appNavigation?.showView) {
-                window.appNavigation.showView("history");
-            }
-        });
-        
-        document.getElementById("view-entry")?.addEventListener("click", () => {
-            if (window.appNavigation?.showView) {
-                window.appNavigation.showView("entry");
-            }
-        });
-        
-        document.getElementById("view-settings")?.addEventListener("click", () => {
-            if (window.appNavigation?.showView) {
-                window.appNavigation.showView("settings");
-            }
-        });
-    }
+  /**
+   * Register a custom event handler
+   */
+  register(selector, eventType, handler) {
+    const key = `${selector}:${eventType}`;
+    const element = document.querySelector(selector);
+    if (!element) return;
 
-    function registerReportEventHandlers() {
-        const flexibleReportList = document.getElementById("shift-flexible-reports");
-        if (!flexibleReportList) return;
-        
-        flexibleReportList.addEventListener("input", () => {
-            if (window.updateFlexibleReportSummary) {
-                window.updateFlexibleReportSummary();
-            }
-        });
-        
-        flexibleReportList.addEventListener("change", (event) => {
-            if (window.handleReportEditorChange) {
-                window.handleReportEditorChange(event);
-            }
-        });
-        
-        document.getElementById("add-report-btn")?.addEventListener("click", () => {
-            if (window.addFlexibleReport) {
-                window.addFlexibleReport();
-            }
-        });
-    }
+    element.addEventListener(eventType, handler);
+    this.handlers.set(key, { element, eventType, handler });
+  }
 
-    function registerSettingsEventHandlers() {
-        const visualStyleSelect = document.getElementById("visual-style-setting");
-        visualStyleSelect?.addEventListener("change", () => {
-            if (window.updateSetting) {
-                window.updateSetting("visualStyle", visualStyleSelect.value);
-            }
-        });
-        
-        const colorModeSelect = document.getElementById("color-mode-setting");
-        colorModeSelect?.addEventListener("change", () => {
-            if (window.updateSetting) {
-                window.updateSetting("colorMode", colorModeSelect.value);
-            }
-        });
-    }
+  /**
+   * Unregister event handler
+   */
+  unregister(selector, eventType) {
+    const key = `${selector}:${eventType}`;
+    const handler = this.handlers.get(key);
+    if (!handler) return;
 
-    // Export to window
-    window.EventRegistry = {
-        registerAllEventHandlers,
-    };
-})();
+    handler.element.removeEventListener(handler.eventType, handler.handler);
+    this.handlers.delete(key);
+  }
+
+  /**
+   * Clear all registered handlers
+   */
+  destroy() {
+    this.handlers.forEach(({ element, eventType, handler }) => {
+      element.removeEventListener(eventType, handler);
+    });
+    this.handlers.clear();
+    this.initialized = false;
+  }
+}
+
+export const eventRegistry = new EventRegistry();

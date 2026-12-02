@@ -1,138 +1,133 @@
 /**
- * Entry Coordinator Module
- * Responsible for orchestrating entry flow
+ * EntryCoordinator - Manages entry mode state and transitions
+ * Extracted from script.js to consolidate scattered entry state
+ * Owns: editingShiftId, entryMode, formDirty state
  */
 
-(function() {
-    'use strict';
+import { appData, updateAppData } from './app-data.js';
+import { formController } from './form-controller.js';
 
-    function startEntry(shiftId = null) {
-        if (window.startShiftEntry) {
-            return window.startShiftEntry();
-        }
-    }
+export const ENTRY_MODES = {
+  NONE: 'none',
+  NEW: 'new',
+  EDIT: 'edit',
+};
 
-    function endEntry() {
-        if (window.endShiftEntry) {
-            return window.endShiftEntry();
-        }
-    }
-
-    function isEntryActive() {
-        return typeof entryMode !== 'undefined' ? entryMode !== "default" : false;
-    }
-
-    function getActiveShiftId() {
-        return state?.editingShiftId ?? null;
-    }
-
-    function isEditingExisting() {
-        return getActiveShiftId() !== null && getActiveShiftId() !== undefined;
-    }
-
-    function isCreatingNew() {
-        return getActiveShiftId() === null;
-    }
-
-    function saveDraft(formData) {
-        if (window.saveShiftDraft) {
-            return window.saveShiftDraft();
-        }
-        return true;
-    }
-
-    function loadDraft() {
-        if (window.loadShiftDraft) {
-            return window.loadShiftDraft();
-        }
-        return null;
-    }
-
-    function clearDraft() {
-        if (window.clearShiftDraft) {
-            return window.clearShiftDraft();
-        }
-        return false;
-    }
-
-    function hasDraft() {
-        if (window.hasDraftData) {
-            return window.hasDraftData();
-        }
-        return false;
-    }
-
-    function saveShift(shift) {
-        try {
-            const isNewShift = isCreatingNew();
-            const action = isNewShift
-                ? window.ShiftDomain?.addShift(shift)
-                : window.ShiftDomain?.replaceShift(shift);
-            
-            if (window.commitShiftAction) {
-                return window.commitShiftAction(action);
-            }
-            return false;
-        } catch (error) {
-            console.error("Error saving shift:", error);
-            return false;
-        }
-    }
-
-    function deleteShift(shiftId) {
-        try {
-            const action = window.ShiftDomain?.removeShift(shiftId);
-            if (window.commitShiftAction) {
-                return window.commitShiftAction(action);
-            }
-            return false;
-        } catch (error) {
-            console.error("Error deleting shift:", error);
-            return false;
-        }
-    }
-
-    function cancelEntry() {
-        clearDraft();
-        endEntry();
-        if (window.resetForm) {
-            window.resetForm(false);
-        }
-    }
-
-    function setEntryMode(mode) {
-        if (mode === "default" || mode === "guided") {
-            if (typeof entryMode !== 'undefined') {
-                entryMode = mode;
-            }
-        }
-    }
-
-    function getEntryMode() {
-        return typeof entryMode !== 'undefined' ? entryMode : "default";
-    }
-
-    function isGuidedMode() {
-        return getEntryMode() === "guided";
-    }
-
-    // Export to window
-    window.EntryCoordinator = {
-        startEntry,
-        endEntry,
-        isEntryActive,
-        getActiveShiftId,
-        isEditingExisting,
-        isCreatingNew,
-        saveDraft,
-        loadDraft,
-        clearDraft,
-        hasDraft,
-        saveShift,
-        deleteShift,
-        cancelEntry,
-        setEntryMode,
-        getEntryMode,
-        isGuidedMode,
+class EntryCoordinator {
+  constructor() {
+    this.state = {
+      entryMode: ENTRY_MODES.NONE,
+      formDirty: false,
+      editingShiftId: null,
     };
-})();
+  }
+
+  /**
+   * Start new shift entry
+   */
+  startNewEntry() {
+    this.state.entryMode = ENTRY_MODES.NEW;
+    this.state.editingShiftId = null;
+    this.state.formDirty = false;
+    
+    updateAppData({ editingShiftId: null });
+    formController.clearForm();
+    formController.clearErrors();
+    
+    this.notifyListeners();
+  }
+
+  /**
+   * Start editing existing shift
+   */
+  startEditEntry(shiftId) {
+    this.state.entryMode = ENTRY_MODES.EDIT;
+    this.state.editingShiftId = shiftId;
+    this.state.formDirty = false;
+    
+    updateAppData({ editingShiftId: shiftId });
+    formController.populateForm(shiftId);
+    formController.clearErrors();
+    
+    this.notifyListeners();
+  }
+
+  /**
+   * Exit entry mode (cancel or complete)
+   */
+  exitEntry() {
+    this.state.entryMode = ENTRY_MODES.NONE;
+    this.state.editingShiftId = null;
+    this.state.formDirty = false;
+    
+    updateAppData({ editingShiftId: null });
+    formController.clearForm();
+    formController.clearErrors();
+    
+    this.notifyListeners();
+  }
+
+  /**
+   * Mark form as dirty (user made changes)
+   */
+  markFormDirty() {
+    this.state.formDirty = true;
+    this.notifyListeners();
+  }
+
+  /**
+   * Check if currently in entry mode
+   */
+  isInEntry() {
+    return this.state.entryMode !== ENTRY_MODES.NONE;
+  }
+
+  /**
+   * Check if editing (vs creating new)
+   */
+  isEditing() {
+    return this.state.entryMode === ENTRY_MODES.EDIT;
+  }
+
+  /**
+   * Get current entry mode
+   */
+  getMode() {
+    return this.state.entryMode;
+  }
+
+  /**
+   * Get editing shift ID (null if creating new)
+   */
+  getEditingShiftId() {
+    return this.state.editingShiftId;
+  }
+
+  /**
+   * Check if form has unsaved changes
+   */
+  isFormDirty() {
+    return this.state.formDirty;
+  }
+
+  /**
+   * Subscribe to state changes
+   */
+  subscribe(callback) {
+    if (!this.listeners) this.listeners = [];
+    this.listeners.push(callback);
+    return () => {
+      this.listeners = this.listeners.filter(l => l !== callback);
+    };
+  }
+
+  /**
+   * Notify all listeners of state change
+   */
+  notifyListeners() {
+    if (!this.listeners) return;
+    this.listeners.forEach(cb => cb(this.state));
+  }
+}
+
+export const entryCoordinator = new EntryCoordinator();
