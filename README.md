@@ -36,9 +36,16 @@ The service worker caches the app shell and static assets, including the standal
 - Add a workplace or role directly from the shift form; creation returns to the unfinished shift with the new item selected and preserves the values you've already entered
 - Import or download a JSON data backup, including your workplaces, roles, and optional hourly wages when readable (older backups still restore and leave your workplaces alone)
 
-## Project direction
+## Project direction & current work
 
-See [ROADMAP.md](./ROADMAP.md) for planned improvements and the longer-term direction for workplaces, roles, and shift templates. The [refactor plan](./REFACTOR_PLAN.md) records current architecture work and links to the preserved historical plans. Use GitHub Issues to track detailed bug reports and implementation work.
+**Current Status**: v1.0 Redesign in Progress  
+See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) for the v1.0 vision and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for the detailed 10-phase implementation roadmap.
+
+**v1.0 Focus**: Transform from powerful personal tool into polished, shareable product with professional design, centralized state management, and 90-second shift entry workflow.
+
+See [ROADMAP.md](./ROADMAP.md) for planned improvements and product direction. The [refactor plan](./REFACTOR_PLAN.md) records current architecture work and links to the preserved historical plans. Use GitHub Issues to track detailed bug reports and implementation work.
+
+**Documentation**: See [DOCUMENTATION_MAINTENANCE.md](./DOCUMENTATION_MAINTENANCE.md) for guidelines on keeping documentation updated during development.
 
 ## Tests
 

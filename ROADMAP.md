@@ -20,7 +20,8 @@ Each card reads `**Title** · tags` followed by a short description. Tags: `bug`
 
 ## In progress
 
-_Nothing is in progress. Move the top Ready item here when work starts._
+**v1.0 Redesign** · Phases 1-10  
+Transformation to professional, maintainable product. Centralized state store, simplified 90-second entry, cloud-ready architecture, modern minimalist design with dark/light themes, WCAG 2.1 AA accessibility. See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for details.
 
 ---
 
