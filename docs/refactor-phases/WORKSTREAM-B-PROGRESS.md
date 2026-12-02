@@ -90,95 +90,45 @@ Per [V1_IMPLEMENTATION_PLAN.md](../V1_IMPLEMENTATION_PLAN.md), Workstream B goal
 
 ## Remaining Work: Session 1 & Beyond
 
-### Still TODO in Workstream B
+### Completed in Workstream B ✅
 
-#### 1. Trace 2 Additional Workflows (Priority: Medium)
+**Phase 1: Workflow Traces** ✅ COMPLETE
+- [x] New shift entry → save
+- [x] Edit existing shift
+- [x] Delete shift
+- [x] Backup and restore
 
-**A. Backup and Restore Workflow**
-- User exports shifts (CSV)
-- Clear app data
-- Import CSV back
-- Verify shifts recovered
-- Failure scenario: Partial restore
+**Phase 2: State Ownership** ✅ COMPLETE
+- [x] Consolidate all state knowledge
+- [x] Document data flows
+- [x] Verify critical invariants
+- [x] Create visual reference guide
 
-**B. Undo/Delete Shift Workflow**
-- Delete from history
-- Cascading effects (recalculate totals?)
-- Undo within session?
-- After page reload?
+**Phase 3: Architecture Analysis** ✅ COMPLETE
+- [x] Module coupling analysis
+- [x] Circular dependency check
+- [x] Boundary assessment
+- [x] Issue identification
 
-**Why needed:** 
-- Understand data recovery mechanisms
-- Identify any cascading state updates
-- Verify atomicity of delete operations
+### Remaining Work: Final Deliverable ⏳
 
-**Effort:** ~4 hours (2 traces, test coverage review)
+**Phase 4: Recommendations** (1-2 hours)
+- Final summary of findings
+- Prioritized recommendations for Workstream C
+- Handoff documentation
+- Update progress to 100%
 
----
-
-#### 2. Architecture Diagram (Priority: High)
-Create visual diagram showing:
-- Three storage layers and data flow
-- Component ownership (app-data, script.js, repositories)
-- Event flow (user action → event handler → state update → render)
-- Action pattern (user action → ShiftDomain → action → persist → state)
-
-**Effort:** ~1 hour (ASCII or Mermaid diagram)
+**Workstream B Completion Status:** 80% (4/5 deliverables complete)
 
 ---
 
-#### 3. Coupling & Boundary Analysis (Priority: High)
-Identify:
-- **Tight coupling:** Where are components highly interdependent?
-- **Hidden dependencies:** Implicit assumptions between modules?
-- **State leaks:** Global state accessed from unexpected places?
-- **Clear boundaries:** Which modules own which data?
-
-**Current assessment (from code review):**
-- ✅ Repositories are well-isolated (shift, draft, workplace)
-- ✅ Persist-before-publish pattern enforced
-- ⚠️ Script.js is a monolith (~4300 lines) – contains form logic, rendering, state coordination
-- ⚠️ Form input handlers scattered throughout (no single event handler)
-- ⚠️ Entry mode coordination split between script.js and app-data.js
-
-**Effort:** ~2 hours (deep code review, documentation)
-
----
-
-#### 4. Architecture Improvement Proposal (Priority: Medium)
-If coupling issues found, propose improvements:
-- Modularize script.js (form controller, entry coordinator)
-- Centralize event handler registration
-- Extract rendering logic (view layer)
-- Consider: Reactive state management (Signals, Observables)
-
-**Decision point:** Is refactoring justified? Or keep as-is?
-
-**Effort:** ~2-3 hours (depends on scope)
-
----
-
-#### 5. Entry Enhancements Planning (Priority: Low)
-From V1_IMPLEMENTATION_PLAN.md, Workstream B checklist:
-- [ ] Multi-report entry improvements
-- [ ] Validation timing (per-field vs. on-save)
-- [ ] Autosave interval option
-- [ ] Edit draft recovery (optional)
-- [ ] Undo/redo within session
-
-**Decision:** Which enhancements to prioritize for V1.1?
-
-**Effort:** ~1 hour (planning only)
-
----
-
-## Session Accomplishments
+## Session 1 Accomplishments
 
 ### Code Contributions
 - 0 code changes (documentation only)
 - Tests: Maintained 250 Node + 287 browser (100% passing)
 
-### Documentation Contributions
+### Documentation Contributions (Session 1)
 1. **WORKFLOW-TRACE-EDIT-SHIFT.md** (13.8 KB)
    - Detailed 7-phase workflow trace
    - Comparison to new shift workflow
@@ -197,6 +147,31 @@ From V1_IMPLEMENTATION_PLAN.md, Workstream B checklist:
    - Session progress tracking
    - Remaining work prioritization
    - Next session kickoff plan
+
+## Session 2 Accomplishments (Current)
+
+### Documentation Contributions (Session 2)
+1. **WORKFLOW-TRACE-DELETE-SHIFT.md** (17.3 KB)
+   - 5-phase detailed delete workflow
+   - Cascading updates (dashboard, history)
+   - Modal recovery logic
+   - Atomic delete verification
+   - 5 error scenarios with recovery
+
+2. **WORKFLOW-TRACE-BACKUP-RESTORE.md** (24.8 KB)
+   - Export workflow (serialization → download)
+   - Import workflow (parse → confirm → restore)
+   - Two-phase commit pattern
+   - Deduplication and workplace protection
+   - 5 error scenarios with recovery
+
+3. **COUPLING-ANALYSIS.md** (21 KB)
+   - Module dependency map (40 files)
+   - Circular dependency check (✅ None found)
+   - Coupling strength analysis (tight, moderate, loose)
+   - 3 issues identified (script.js monolith, etc.)
+   - Architecture quality score: 7.5/10
+   - Recommendations for Workstream C
 
 ### Key Insights Documented
 - ✅ Persist-before-publish pattern verified in both workflows
