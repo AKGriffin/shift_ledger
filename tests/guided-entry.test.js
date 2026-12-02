@@ -10,6 +10,35 @@ function advanceToReports(app) {
 }
 
 describe("Guided entry flow", () => {
+    test("saves the next position before focusing it", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        const workplace = app.element("#shift-workplace");
+        const focus = workplace.focus;
+        const draftsAtFocus = [];
+        workplace.focus = function (...args) {
+            draftsAtFocus.push(app.savedDraft());
+            return focus.apply(this, args);
+        };
+
+        app.element("#guided-next").click();
+
+        expect(draftsAtFocus).toHaveLength(1);
+        expect(draftsAtFocus[0].step.id).toBe("shift-workplace-card");
+        expect(app.doc.activeElement).toBe(workplace);
+    }));
+
+    test("coordinator progression reveals workplace and detail steps", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+
+        app.element("#guided-next").click();
+        expect(app.element("#shift-workplace-card").hidden).toBe(false);
+        expect(app.savedDraft().progress.workplace).toBe(true);
+
+        app.element("#guided-next").click();
+        expect(app.element("#shift-details").hidden).toBe(false);
+        expect(app.savedDraft().progress.details).toBe(true);
+    }));
+
     test("skips unanswered prompts and opens edit with validation errors", () => withApp((app) => {
         app.openView("new-shift", { entryMode: "guided" });
         for (let i = 0; i < 20 && !app.element("#guided-next").hidden; i += 1) {

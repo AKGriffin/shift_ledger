@@ -1,193 +1,26 @@
 import { test, describe } from "node:test";
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
-// Mock the coordinator module for Node testing
-const createCoordinator = () => {
-    const GUIDED_STEP_SELECTOR = "[data-guided-step]";
+const testDirectory = dirname(fileURLToPath(import.meta.url));
+const context = {
+    window: {},
+};
+const coordinatorSource = readFileSync(
+    join(testDirectory, "../assets/js/shift-entry-coordinator.js"),
+    "utf8",
+);
+vm.runInNewContext(coordinatorSource, context, {
+    filename: "assets/js/shift-entry-coordinator.js",
+});
 
-    class EntryCoordinator {
-        constructor(options) {
-            this.getSteps = options.getSteps || (() => []);
-            this.getFormElement = options.getFormElement || (() => null);
-            this.getFields = options.getFields || (() => ({}));
-            this.onModeChange = options.onModeChange || (() => {});
-            this.onStepChange = options.onStepChange || (() => {});
-            this.onFocusRequest = options.onFocusRequest || (() => {});
-            this.getEditorOpenStatus = options.getEditorOpenStatus || (() => false);
-            this.getIncompleteWorkplaceStatus = options.getIncompleteWorkplaceStatus || (() => false);
-            this.onReviewModeRequested = options.onReviewModeRequested || (() => {});
-            this.onBackNavigation = options.onBackNavigation || (() => {});
-
-            this.mode = null;
-            this.currentStep = null;
-            this.currentStepIndex = 0;
-            this.isInReview = false;
-            this.autoAdvanceAttempted = false;
-        }
-
-        startEntry(mode) {
-            if (mode !== "guided" && mode !== "manual") {
-                throw new Error(`Invalid entry mode: ${mode}`);
-            }
-            this.mode = mode;
-            this.currentStep = null;
-            this.currentStepIndex = 0;
-            this.isInReview = false;
-            this.autoAdvanceAttempted = false;
-            this.onModeChange({
-                mode: this.mode,
-                isGuided: mode === "guided",
-            });
-        }
-
-        restoreFromDraft(mode, savedStep) {
-            this.startEntry(mode);
-            if (!savedStep || this.mode !== "guided") {
-                return;
-            }
-            const steps = this.getVisibleSteps();
-            if (savedStep.id && savedStep.index >= 0 && savedStep.index < steps.length) {
-                this.currentStepIndex = savedStep.index;
-                this.currentStep = steps[savedStep.index];
-                this.isInReview = savedStep.review === true;
-            }
-            this.onStepChange({
-                step: this.currentStep,
-                index: this.currentStepIndex,
-                isReview: this.isInReview,
-            });
-        }
-
-        moveForward() {
-            if (this.mode !== "guided") return false;
-            if (this.getEditorOpenStatus()) return false;
-
-            const steps = this.getVisibleSteps();
-            if (this.currentStepIndex >= steps.length) {
-                this.requestReview();
-                return true;
-            }
-
-            const currentStep = steps[this.currentStepIndex];
-            if (currentStep?.id === "shift-date-card") {
-                if (!this.getIncompleteWorkplaceStatus()) {
-                    // mark progress
-                }
-            }
-
-            this.autoAdvanceAttempted = false;
-            this.currentStepIndex = Math.max(0, Math.min(steps.length, this.currentStepIndex + 1));
-            this.currentStep = steps[this.currentStepIndex] || null;
-
-            this.onStepChange({
-                step: this.currentStep,
-                index: this.currentStepIndex,
-                isReview: this.isInReview,
-            });
-
-            this.requestFocus();
-            return true;
-        }
-
-        moveBackward() {
-            if (this.mode !== "guided") return false;
-            const steps = this.getVisibleSteps();
-            if (this.currentStepIndex === 0) {
-                this.onBackNavigation();
-                return false;
-            }
-
-            this.autoAdvanceAttempted = false;
-            this.currentStepIndex = Math.max(0, this.currentStepIndex - 1);
-            this.currentStep = steps[this.currentStepIndex];
-
-            this.onStepChange({
-                step: this.currentStep,
-                index: this.currentStepIndex,
-                isReview: this.isInReview,
-            });
-
-            this.requestFocus();
-            return true;
-        }
-
-        requestReview() {
-            this.onReviewModeRequested({
-                currentStep: this.currentStep,
-                stepIndex: this.currentStepIndex,
-            });
-        }
-
-        enterReview() {
-            if (this.mode !== "guided") return;
-            this.isInReview = true;
-            this.onStepChange({
-                step: this.currentStep,
-                index: this.currentStepIndex,
-                isReview: this.isInReview,
-            });
-        }
-
-        exitReview() {
-            this.isInReview = false;
-            this.onStepChange({
-                step: this.currentStep,
-                index: this.currentStepIndex,
-                isReview: this.isInReview,
-            });
-        }
-
-        reset() {
-            this.mode = null;
-            this.currentStep = null;
-            this.currentStepIndex = 0;
-            this.isInReview = false;
-            this.autoAdvanceAttempted = false;
-        }
-
-        canAutoAdvance() {
-            if (this.mode !== "guided" || !this.currentStep || this.isInReview) return false;
-            if (this.autoAdvanceAttempted) return false;
-            if (!this.currentStep.querySelector?.("[required]")) return false;
-            this.autoAdvanceAttempted = true;
-            return true;
-        }
-
-        captureState() {
-            return {
-                mode: this.mode,
-                step: {
-                    id: this.currentStep?.id || "",
-                    index: this.currentStepIndex,
-                    review: this.isInReview,
-                },
-            };
-        }
-
-        isGuided() { return this.mode === "guided"; }
-        isManual() { return this.mode === "manual"; }
-        inReviewMode() { return this.isInReview; }
-        getStep() { return this.currentStep; }
-        getStepIndex() { return this.currentStepIndex; }
-
-        getStepCount() {
-            return this.getVisibleSteps().length;
-        }
-
-        getVisibleSteps() {
-            const container = this.getFormElement();
-            if (!container) return [];
-            return container.visibleSteps || [];
-        }
-
-        requestFocus() {
-            if (!this.currentStep) return this.onFocusRequest({ element: null });
-            const focusable = this.currentStep.focusableElement || null;
-            if (focusable) this.onFocusRequest({ element: focusable });
-        }
-    }
-
-    return new EntryCoordinator({});
+const createCoordinator = (options = {}) => {
+    const coordinator = context.window.ShiftEntryCoordinator.create(options);
+    coordinator.requestFocus = () => {};
+    return coordinator;
 };
 
 describe("ShiftEntryCoordinator", () => {
@@ -238,6 +71,61 @@ describe("ShiftEntryCoordinator", () => {
     });
 
     describe("Step Navigation - Forward", () => {
+        test("uses provided visible steps and synchronizes its position", () => {
+            const step1 = { id: "step1", querySelector: () => null };
+            const step2 = { id: "step2", querySelector: () => null };
+            const steps = [step1, step2];
+            const coordinator = createCoordinator({ getSteps: () => steps });
+            coordinator.startEntry("guided");
+
+            coordinator.setPosition(step2, 0);
+
+            assert.strictEqual(coordinator.getStep(), step2);
+            assert.strictEqual(coordinator.getStepIndex(), 1);
+            coordinator.setPosition(null, 9);
+            assert.strictEqual(coordinator.getStep(), null);
+            assert.strictEqual(coordinator.getStepIndex(), 2);
+        });
+
+        test("reports progress when advancing past date and workplace steps", () => {
+            const progress = [];
+            const steps = [
+                { id: "shift-date-card", querySelector: () => null },
+                { id: "shift-workplace-card", querySelector: () => null },
+            ];
+            const coordinator = createCoordinator({
+                getSteps: () => steps,
+                onProgress: (change) => progress.push(change),
+            });
+            coordinator.getIncompleteWorkplaceStatus = () => false;
+            coordinator.startEntry("guided");
+            coordinator.moveForward();
+
+            assert.deepStrictEqual(
+                progress.map(({ key, value }) => [key, value]),
+                [["workplace", true], ["details", true]],
+            );
+        });
+
+        test("reveals newly available steps before choosing the next position", () => {
+            const step1 = { id: "shift-date-card", querySelector: () => null };
+            const step2 = { id: "shift-workplace-card", querySelector: () => null };
+            let workplaceVisible = false;
+            const coordinator = createCoordinator({
+                getSteps: () => workplaceVisible ? [step1, step2] : [step1],
+                onProgress: ({ key, value }) => {
+                    if (key === "workplace" && value) workplaceVisible = true;
+                },
+            });
+            coordinator.getIncompleteWorkplaceStatus = () => true;
+            coordinator.startEntry("guided");
+
+            coordinator.moveForward();
+
+            assert.strictEqual(coordinator.getStep(), step2);
+            assert.strictEqual(coordinator.getStepIndex(), 1);
+        });
+
         test("moves forward to next step", () => {
             const step1 = { id: "step1", querySelector: () => null };
             const step2 = { id: "step2", querySelector: () => null };
@@ -627,6 +515,41 @@ describe("ShiftEntryCoordinator", () => {
     });
 
     describe("Helpers", () => {
+        test("reads visible steps from the form and requests focus through the production module", () => {
+            const focusable = {
+                disabled: false,
+                closest: () => null,
+            };
+            const firstStep = {
+                id: "first-step",
+                closest: () => null,
+                contains: () => false,
+                querySelectorAll: () => [],
+            };
+            const secondStep = {
+                id: "second-step",
+                closest: () => null,
+                contains: () => false,
+                querySelectorAll: () => [focusable],
+            };
+            let requestedElement = null;
+            const coordinator = context.window.ShiftEntryCoordinator.create({
+                getFormElement: () => ({
+                    querySelectorAll: () => [firstStep, secondStep],
+                }),
+                onFocusRequest: ({ element }) => {
+                    requestedElement = element;
+                },
+            });
+
+            coordinator.startEntry("guided");
+            coordinator.moveForward();
+
+            assert.strictEqual(coordinator.getStepCount(), 2);
+            assert.strictEqual(coordinator.getStep(), secondStep);
+            assert.strictEqual(requestedElement, focusable);
+        });
+
         test("getStepCount returns number of visible steps", () => {
             const step1 = { id: "step1", querySelector: () => null };
             const step2 = { id: "step2", querySelector: () => null };

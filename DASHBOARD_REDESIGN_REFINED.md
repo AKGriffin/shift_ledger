@@ -1,5 +1,7 @@
 # Dashboard Redesign - Refined Proposal
 
+> Historical proposal, not a final decision. This document contains conflicting suggestions about recent shifts and differs from later proposals. See the [active plan](./V1_IMPLEMENTATION_PLAN.md) before implementation.
+
 **Previous Proposal**: DASHBOARD_REDESIGN_PROPOSAL.md  
 **This Document**: Refinements based on scrutiny + best practices  
 **Status**: Ready for implementation planning  

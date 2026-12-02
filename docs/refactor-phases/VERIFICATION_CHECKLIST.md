@@ -1,5 +1,7 @@
 # Verification Checklist - Incomplete Shifts Feature
 
+> Historical feature checklist; its checkboxes, line numbers and testing claims are not current full-project verification. See the [current status](./PHASE-STATUS.md) and [active plan](../../V1_IMPLEMENTATION_PLAN.md).
+
 ## ✅ Implementation Complete
 
 ### Core Feature Implementation

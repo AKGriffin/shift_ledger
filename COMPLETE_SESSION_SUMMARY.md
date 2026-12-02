@@ -1,5 +1,7 @@
 # SHIFT LEDGER v1.0: Complete Session Summary
 
+> Historical session report, not current status or approval for all listed decisions. See the [active plan](./V1_IMPLEMENTATION_PLAN.md) and [current status](./docs/refactor-phases/PHASE-STATUS.md).
+
 **Date**: 2026-12-02  
 **Session Type**: Planning + Documentation Setup  
 **Status**: ✅ COMPLETE - Ready for Phase 1 Development  

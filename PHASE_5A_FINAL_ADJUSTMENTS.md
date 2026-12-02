@@ -1,5 +1,7 @@
 # Phase 5A - Final Adjustments & Optimizations
 
+> Historical design options, not approved requirements or a ready-to-execute checklist. Reconcile these ideas with the other proposals and the [active plan](./V1_IMPLEMENTATION_PLAN.md).
+
 **Purpose**: Final refinements before implementation begins  
 **Date**: 2026-12-02  
 **Status**: Ready to execute with these optimizations  

@@ -1,44 +1,19 @@
 # Documentation Index
 
-## 📋 Active Documentation (Root)
+## Current
 
-- **[README.md](../README.md)** - Project overview, setup, and architecture
-- **[REFACTOR_PLAN.md](../REFACTOR_PLAN.md)** - Current refactor phases and strategy
-- **[ROADMAP.md](../ROADMAP.md)** - Product roadmap and future features
+- [README](../README.md): actual app features, setup, testing and architecture.
+- [Implementation plan](../V1_IMPLEMENTATION_PLAN.md): authoritative vision, workstreams, dependencies and verification gates.
+- [Current status](./refactor-phases/PHASE-STATUS.md): what is implemented and what remains.
+- [Product vision](../V1_LAUNCH_SUMMARY.md) and [roadmap](../ROADMAP.md): goals and broader backlog.
+- [Documentation maintenance](../DOCUMENTATION_MAINTENANCE.md) and [developer quick reference](../DEVELOPER_QUICK_REFERENCE.md): working practices.
 
-## 🔄 Refactor Progress
+## Historical context and proposals
 
-### [`refactor-phases/`](./refactor-phases/)
-Phase completion reports and status tracking:
-- **[PHASE-STATUS.md](./refactor-phases/PHASE-STATUS.md)** - Overall refactor status (Phases 1-5 completed)
-- **[VERIFICATION_CHECKLIST.md](./refactor-phases/VERIFICATION_CHECKLIST.md)** - Testing and verification status
+These are not current status or automatic authorization for their proposed behavior. Older phase numbers refer to different plans.
 
-### [`refactor-history/`](./refactor-history/)
-Historical planning and architecture documents:
-- **[PHASE-0-AUDIT-REPORT.md](./refactor-history/PHASE-0-AUDIT-REPORT.md)** - Initial baseline audit
-- **[v1-architecture-* files](./refactor-history/)** - Original architecture analysis
-- **[plan.md](./refactor-history/plan.md)** - Early refactor planning
-- **[plan-v2-mva-roadmap.md](./refactor-history/plan-v2-mva-roadmap.md)** - Updated roadmap
-
-## 📝 Session Summaries
-
-### [`session-summaries/`](./session-summaries/)
-Session notes and implementation summaries:
-- **[SESSION_SUMMARY.md](./session-summaries/SESSION_SUMMARY.md)** - Most recent session notes
-- **[IMPLEMENTATION_SUMMARY.md](./session-summaries/IMPLEMENTATION_SUMMARY.md)** - Implementation details
-
-## 🔧 Specifications & Analysis
-
-### [`specifications/`](./specifications/)
-Feature specifications and detailed analysis:
-- **[WORKPLACES_SPEC.md](./specifications/WORKPLACES_SPEC.md)** - Workplace management specification
-- **[SHIFT_FORM_IMPROVEMENTS.md](./specifications/SHIFT_FORM_IMPROVEMENTS.md)** - Form enhancement proposals
-- **[INCOMPLETE_SHIFTS_REVIEW.md](./specifications/INCOMPLETE_SHIFTS_REVIEW.md)** - Incomplete shift handling
-- **[PARTIAL_SHIFTS_PLAN.md](./specifications/PARTIAL_SHIFTS_PLAN.md)** - Partial shift entry planning
-
-## 🎯 Quick Navigation
-
-**For refactor progress:** Start with `PHASE-STATUS.md` in this folder  
-**For current work:** Check `REFACTOR_PLAN.md` in root  
-**For product direction:** See `ROADMAP.md` in root  
-**For historical context:** Browse `refactor-history/` folder  
+- [Original architecture and audit](./refactor-history/README.md).
+- [Earlier preservation-focused refactor plan](../_archived/REFACTOR_PLAN.md) and [earlier v1 implementation plan](../_archived/V1_IMPLEMENTATION_PLAN_2026-12-02.md).
+- Dashboard [proposal](../DASHBOARD_REDESIGN_PROPOSAL.md), [refinement](../DASHBOARD_REDESIGN_REFINED.md), [implementation sketch](../PHASE_5A_DASHBOARD_IMPLEMENTATION.md) and [adjustments](../PHASE_5A_FINAL_ADJUSTMENTS.md); their differing recommendations need reconciliation.
+- [Dashboard integration diagram](../ARCHITECTURE_DIAGRAMS.md), [historical checklist](./refactor-phases/VERIFICATION_CHECKLIST.md), [session summaries](./session-summaries/) and [feature specifications](./specifications/).
+- [_archived](../_archived/) contains prior phase reports and continuation guides.

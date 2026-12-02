@@ -1,5 +1,7 @@
 # Dashboard Redesign Checkpoint - Ready to Resume
 
+> Historical planning checkpoint. The proposed card requirements, implementation order, timings and “ready” claims are not approved or verified. See the [active plan](./V1_IMPLEMENTATION_PLAN.md).
+
 **Date**: 2026-12-02  
 **Status**: Planning complete, ready for implementation  
 **Next Action**: Start Phase 5A Day 1 (whenever ready)  

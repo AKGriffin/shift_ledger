@@ -384,6 +384,34 @@ describe("Currency", () => {
 });
 
 describe("Data reliability", () => {
+    test("a previous confirmation close does not cancel the next confirmation", () => withApp(async (app) => {
+        const dialog = app.element("#confirm-dialog");
+        const firstClose = new Promise((resolve) => {
+            dialog.addEventListener("close", resolve, { once: true });
+        });
+        const first = app.win.showConfirmDialog("First", "First confirmation");
+        app.element("#confirm-ok").click();
+        expect(await first).toBe(true);
+
+        const second = app.win.showConfirmDialog("Second", "Second confirmation");
+        await firstClose;
+        expect(dialog.open).toBe(true);
+        expect(app.element("#confirm-title").textContent).toBe("Second");
+
+        dialog.close();
+        expect(await second).toBe(false);
+    }));
+
+    test("does not apply one approval to overlapping confirmations", () => withApp(async (app) => {
+        const first = app.win.showConfirmDialog("First", "Approve only the first action");
+        const second = app.win.showConfirmDialog("Second", "Approve the second action");
+        expect(await second).toBe(false);
+        expect(app.element("#confirm-title").textContent).toBe("First");
+        expect(app.element("#form-status").textContent).toContain("Another confirmation is open");
+        app.element("#confirm-ok").click();
+        expect(await first).toBe(true);
+    }));
+
     const restore = async ({ doc, win, element, fire, respondToConfirmDialog }, payload, confirm = true, expectedMessage = "") => {
         const input = element("#backup-file");
         const transfer = new win.DataTransfer();
@@ -536,6 +564,55 @@ describe("Data reliability", () => {
         app.element("#setup-workplace-name").value = "Bistro";
         app.fire(app.element("#workplace-setup-form"), "submit");
         expect(app.savedWorkplaces().workplaces).toHaveLength(2);
+    }));
+
+    test("restores successfully when retry starts before the previous dialog close event", () => withApp({
+        shifts: [makeShift({ job: "Existing", reports: [] })],
+        expectConsoleErrors: true,
+    }, async (app) => {
+        app.openView("settings");
+        const payload = JSON.stringify({ shifts: [makeShift({ job: "Restored", reports: [] })] });
+        const input = app.element("#backup-file");
+        const dialog = app.element("#confirm-dialog");
+        const firstClose = new Promise((resolve) => {
+            dialog.addEventListener("close", resolve, { once: true });
+        });
+        const storage = app.win.Storage.prototype;
+        const originalSetItem = storage.setItem;
+        const originalText = app.win.File.prototype.text;
+        app.win.File.prototype.text = () => app.win.Promise.resolve(payload);
+        const selectBackup = () => {
+            const transfer = new app.win.DataTransfer();
+            transfer.items.add(new app.win.File([payload], "backup.json", { type: "application/json" }));
+            input.files = transfer.files;
+            app.fire(input, "change");
+        };
+        try {
+            storage.setItem = function failShiftWrite(key, value) {
+                if (key === SHIFT_STORAGE_KEY) throw new Error("Storage unavailable");
+                return originalSetItem.call(this, key, value);
+            };
+            selectBackup();
+            await Promise.resolve();
+            expect(dialog.open).toBe(true);
+            app.element("#confirm-ok").click();
+            await Promise.resolve();
+            expect(app.element("#form-status").textContent).toContain("Unable to restore");
+            expect(app.savedShifts()[0].job).toBe("Existing");
+
+            storage.setItem = originalSetItem;
+            selectBackup();
+            await Promise.resolve();
+            expect(dialog.open).toBe(true);
+            await firstClose;
+            expect(dialog.open).toBe(true);
+            app.element("#confirm-ok").click();
+            await Promise.resolve();
+            expect(app.savedShifts()[0].job).toBe("Restored");
+        } finally {
+            storage.setItem = originalSetItem;
+            app.win.File.prototype.text = originalText;
+        }
     }));
 
     test("keeps workplaces protected after restoring a shifts-only backup", () => withApp({

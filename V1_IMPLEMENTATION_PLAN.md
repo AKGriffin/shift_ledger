@@ -1,620 +1,125 @@
-# Shift Ledger v1.0 - Implementation Plan
-
-**Status**: Phase 5 Complete, Phase 6+ Planning  
-**Target**: Ship professional, maintainable product for gig workers  
-**Timeline**: 6-8 weeks (no hard deadline)  
-**Design Direction**: Modern Minimalist + Accessible Dark/Light Themes
-
----
-
-## Implementation Strategy
-
-### Phase Breakdown (10 Phases)
-
-| Phase | Focus | Duration | Effort | Status |
-|-------|-------|----------|--------|--------|
-| **0** | ✅ DONE: Backend refactoring, 246 tests passing | - | - | ✅ Complete |
-| **1** | Centralized state store + storage layer | 2-3 days | Heavy | ✅ Complete |
-| **2** | Data models + calculators | 2 days | Medium | ✅ Complete |
-| **3** | Shift Entry Coordinator extraction | 2-3 days | Medium | ✅ Complete |
-| **4** | Dashboard Coordinator extraction | 2 days | Medium | ✅ Complete |
-| **5** | Dashboard Coordinator integration + testing | 1 day | Light | ✅ Complete |
-| **6** | Dashboard redesign (Modern Minimalist) | 2-3 days | Heavy | ⏳ Next |
-| **7** | Paystubs (forecast + compare) | 1-2 days | Medium | Pending |
-| **8** | Export/import + PWA caching | 1 day | Light | Pending |
-| **9** | QA, testing, accessibility, documentation | 2-3 days | Heavy | Pending |
-
-**Total**: 6-8 weeks focused work
-
----
-
-## Phase 1: Centralized State Store + Storage Layer
-
-### Objectives
-- [ ] Create centralized AppStore (Redux-like pattern)
-- [ ] Build pluggable storage adapter interface
-- [ ] Implement LocalStorageAdapter
-- [ ] Create migration + recovery layer
-- [ ] Write comprehensive tests (Node)
-- [ ] Verify backward compatibility with existing data
-
-### Deliverables
-
-#### 1.1 `assets/js/store/app-store.js` (Store Core)
-```javascript
-class AppStore {
-  constructor(initialState = {}) {
-    this.state = deepFreeze(initialState);
-    this.subscribers = [];
-    this.history = { past: [], present: this.state, future: [] };
-  }
-
-  subscribe(fn) { /* return unsubscribe */ }
-  dispatch(action) { /* mutate state via action */ }
-  getState() { /* return current state */ }
-  undo() { /* restore previous state */ }
-  redo() { /* restore next state */ }
-}
-```
-
-#### 1.2 `assets/js/store/actions.js` (Action Types)
-```javascript
-const ActionTypes = {
-  // Shift actions
-  SHIFT_ADD: 'SHIFT_ADD',
-  SHIFT_UPDATE: 'SHIFT_UPDATE',
-  SHIFT_DELETE: 'SHIFT_DELETE',
-  
-  // Report actions
-  REPORT_ADD: 'REPORT_ADD',
-  REPORT_UPDATE: 'REPORT_UPDATE',
-  
-  // Workplace actions
-  WORKPLACE_ADD: 'WORKPLACE_ADD',
-  WORKPLACE_UPDATE: 'WORKPLACE_UPDATE',
-  
-  // Settings actions
-  SETTINGS_UPDATE: 'SETTINGS_UPDATE',
-  
-  // UI actions
-  UI_SET_VIEW: 'UI_SET_VIEW',
-  UI_SET_ERROR: 'UI_SET_ERROR',
-  UI_CLEAR_ERROR: 'UI_CLEAR_ERROR',
-};
-
-function reducer(state, action) {
-  switch (action.type) {
-    case ActionTypes.SHIFT_ADD:
-      return { ...state, shifts: [...state.shifts, action.payload] };
-    // ... etc
-  }
-}
-```
-
-#### 1.3 `assets/js/storage/storage-adapter.js` (Interface)
-```javascript
-class StorageAdapter {
-  async get(key) { /* must override */ }
-  async set(key, value) { /* must override */ }
-  async delete(key) { /* must override */ }
-  async sync() { /* sync with backend if needed */ }
-}
-```
-
-#### 1.4 `assets/js/storage/local-storage-adapter.js` (Implementation)
-```javascript
-class LocalStorageAdapter extends StorageAdapter {
-  get(key) { 
-    const value = localStorage.getItem(key);
-    return value ? JSON.parse(value) : null;
-  }
-
-  set(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) {
-      if (e.name === 'QuotaExceededError') {
-        // Handle storage full
-      }
-    }
-  }
-  
-  // ... etc
-}
-```
-
-#### 1.5 `assets/js/storage/migration.js` (Schema Versioning)
-```javascript
-const SCHEMA_VERSION = 2;
-
-const migrations = {
-  1: (data) => { /* upgrade from v1 to v2 */ },
-  2: (data) => { /* upgrade from v2 to v3 */ },
-};
-
-function migrate(data) {
-  let version = data.version || 0;
-  while (version < SCHEMA_VERSION) {
-    if (migrations[version + 1]) {
-      data = migrations[version + 1](data);
-    }
-    version += 1;
-  }
-  return { ...data, version: SCHEMA_VERSION };
-}
-```
-
-#### 1.6 `assets/js/storage/recovery.js` (Corruption Detection)
-```javascript
-function detectCorruption(data) {
-  // Validate against schema
-  // Return { isCorrupt: boolean, errors: string[] }
-}
-
-function recover(data) {
-  // Attempt to fix corrupted data
-  // Keep original in backup
-  // Return recovered data or null if unrecoverable
-}
-```
-
-### Testing Strategy
-- Unit tests for reducer logic (pure functions)
-- Unit tests for migrations (data transformations)
-- Unit tests for corruption detection
-- Integration tests for store + storage
-- Backward compatibility tests with existing app data
-
-### Verification Checklist
-- [ ] Store accepts and persists initial state
-- [ ] Actions dispatch and produce expected state changes
-- [ ] Subscribers notified on state changes
-- [ ] Undo/redo works correctly
-- [ ] Storage adapter persists data correctly
-- [ ] Migrations upgrade old data safely
-- [ ] Corruption detected and recovered
-- [ ] All 246 existing tests still pass
-
----
-
-## Phase 2: Data Models + Calculators
-
-### Objectives
-- [ ] Define canonical data shapes for Shift, Report, Workplace, Label, etc.
-- [ ] Implement validators for each model
-- [ ] Build calculators: dashboard totals, pay periods, paystub forecasts
-- [ ] Write tests for all models and calculations
-- [ ] Ensure backward compatibility with existing app data
-
-### Deliverables
-
-#### 2.1 `assets/js/models/shift.js`
-```javascript
-export const ShiftModel = {
-  validate(shift) { /* return errors array */ },
-  create(data) { /* return validated shift with defaults */ },
-  update(shift, updates) { /* return updated shift */ },
-};
-
-const ShiftSchema = {
-  id: 'required|uuid',
-  workplaceId: 'required|uuid',
-  roleId: 'optional|uuid',
-  date: 'required|date',
-  startTime: 'required|time',
-  endTime: 'required|time',
-  breakMinutes: 'optional|number',
-  notes: 'optional|string',
-  reports: 'optional|array',
-  archived: 'optional|boolean',
-};
-```
-
-#### 2.2 `assets/js/models/report.js`
-```javascript
-export const ReportModel = {
-  validate(report) { /* return errors */ },
-  create(data) { /* return validated report */ },
-  calculateTotals(reports) { /* sum all reports */ },
-};
-```
-
-#### 2.3 `assets/js/models/workplace.js`
-```javascript
-export const WorkplaceModel = {
-  validate(workplace) { /* return errors */ },
-  create(data) { /* return validated workplace */ },
-};
-```
-
-#### 2.4 `assets/js/calculators/dashboard.js`
-```javascript
-export function calculateDashboard(shifts, settings) {
-  return {
-    allTime: { shifts, hours, sales, tips },
-    thisWeek: { ... },
-    thisMonth: { ... },
-  };
-}
-```
-
-#### 2.5 `assets/js/calculators/paystub.js`
-```javascript
-export function calculatePaystubForecast(shifts, payPeriod) {
-  return {
-    periodStart,
-    periodEnd,
-    totalHours,
-    totalSales,
-    totalTips,
-    forecast: { ... },
-  };
-}
-```
-
-### Testing Strategy
-- Unit tests for model validation
-- Unit tests for calculators (pure functions)
-- Property-based tests for edge cases
-- Integration tests with real shift data
-
-### Verification Checklist
-- [ ] All models validate correctly
-- [ ] Calculators produce correct results
-- [ ] Existing app data converts to new models
-- [ ] All 246 existing tests still pass
-- [ ] No regression in calculations
-
----
-
-## Phase 3: Design System + CSS + Components
-
-### Objectives
-- [ ] Create design tokens (colors, spacing, typography)
-- [ ] Build modular CSS (design-system, layout, components, theme)
-- [ ] Create reusable UI components
-- [ ] Ensure accessibility (WCAG 2.1 AA)
-- [ ] Implement dark/light themes
-- [ ] Test on multiple devices
-
-### Design Direction
-**Modern Minimalist + Accessible**
-- Clean, airy, minimal visual elements
-- Blue/gray color palette with smart accents
-- Generous spacing and typography
-- Consistent dark and light themes
-- Mobile-first responsive design
-- Keyboard navigable, screen-reader friendly
-
-### Deliverables
-
-#### 3.1 CSS Architecture
-```
-assets/css/
-├── design-system.css    # Colors, typography, tokens
-├── layout.css           # Grid, spacing, responsive utilities
-├── components.css       # Forms, buttons, cards, dialogs
-└── theme.css            # Light/dark theme variants
-```
-
-#### 3.2 Design Tokens (CSS Variables)
-```css
-:root {
-  /* Colors */
-  --color-primary: #2563eb;
-  --color-primary-light: #3b82f6;
-  --color-primary-dark: #1e40af;
-  
-  --color-surface: #ffffff;
-  --color-surface-secondary: #f9fafb;
-  
-  --color-text: #1f2937;
-  --color-text-secondary: #6b7280;
-  
-  --color-border: #e5e7eb;
-  --color-border-focus: #3b82f6;
-  
-  /* Spacing */
-  --space-xs: 0.25rem;
-  --space-sm: 0.5rem;
-  --space-md: 1rem;
-  --space-lg: 1.5rem;
-  --space-xl: 2rem;
-  
-  /* Typography */
-  --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto;
-  --font-size-sm: 0.875rem;
-  --font-size-base: 1rem;
-  --font-size-lg: 1.125rem;
-  --font-size-xl: 1.25rem;
-  
-  /* More tokens... */
-}
-
-/* Dark theme */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-surface: #1f2937;
-    --color-text: #f3f4f6;
-    /* ... */
-  }
-}
-```
-
-#### 3.3 Accessible Components
-- [ ] Buttons (primary, secondary, disabled states)
-- [ ] Form fields (text, number, date, time, select, radio, checkbox)
-- [ ] Cards (dashboard stats, shift history)
-- [ ] Dialogs (forms, confirmations)
-- [ ] Navigation (tabs, breadcrumbs)
-- [ ] Tables/lists
-- [ ] Alerts and status messages
-
-### Testing Strategy
-- Visual regression tests for components
-- Accessibility audit (keyboard, screen reader, contrast)
-- Responsive design tests (mobile, tablet, desktop)
-- Dark/light theme verification
-- Cross-browser testing
-
-### Verification Checklist
-- [ ] All components styled consistently
-- [ ] Dark and light themes work smoothly
-- [ ] WCAG 2.1 AA compliance verified
-- [ ] Mobile responsive design confirmed
-- [ ] Keyboard navigation works
-- [ ] Screen reader friendly
-- [ ] No visual regressions
-
----
-
-## Phase 4: Shift Entry Form
-
-### Objectives
-- [ ] Implement guided entry flow (simple, 90-second path)
-- [ ] Build full edit form (advanced mode)
-- [ ] Add preview page
-- [ ] Implement draft persistence
-- [ ] Add undo/redo
-- [ ] Write comprehensive tests
-
-### Deliverables
-
-#### 4.1 Guided Entry Flow
-```
-Question 1: Date (required)
-Question 2: Workplace (required - default to implicit)
-Question 3: Role (optional)
-Question 4: Times (start, end, break)
-Question 5: Reports (Sales, Tips - optional, can toggle)
-Question 6: Review & Save
-```
-
-#### 4.2 Edit Form (Full Details)
-- All fields visible at once
-- Advanced mode toggle
-- Real-time validation
-- Save/Cancel/Delete buttons
-
-#### 4.3 Preview Page
-- Read-only display of shift
-- Shows calculated totals
-- Edit/Back buttons
-
-#### 4.4 Form State Management
-- Draft auto-saved to store
-- Undo/redo for form changes
-- Validation messages
-
-### Testing Strategy
-- Workflow tests (complete a shift, 90 seconds)
-- Edge case tests (incomplete data, corrections)
-- Draft persistence tests
-- Undo/redo tests
-- Accessibility tests (labels, focus, error messages)
-
-### Verification Checklist
-- [ ] Guided entry completes in ~90 seconds
-- [ ] Edit form accessible and responsive
-- [ ] Preview displays correctly
-- [ ] Drafts persist across sessions
-- [ ] Undo/redo works
-- [ ] All validations working
-- [ ] Keyboard navigable
-- [ ] Screen reader friendly
-
----
-
-## Phase 5: Dashboard, History, Settings
-
-### Objectives
-- [ ] Build dashboard view (totals, recent, periods)
-- [ ] Build history view (list, filter, sort)
-- [ ] Build settings view (preferences, workplaces, export/import)
-- [ ] Wire up navigation
-- [ ] Write integration tests
-
-### Deliverables
-
-#### 5.1 Dashboard View
-- All-time totals (shifts, hours, sales, tips)
-- This week summary
-- This month summary
-- Recent shifts preview
-- Customize button (future: collapsible sections)
-
-#### 5.2 History View
-- Sortable, filterable list of shifts
-- Filter: date range, workplace
-- Sort: date (desc/asc), sales, tips
-- Quick edit/delete from card
-- Full detail view on tap
-
-#### 5.3 Settings View
-- Theme (light/dark/auto)
-- Currency
-- Week start day
-- Zero amounts visibility
-- Advanced mode toggle
-- Workplaces section
-- Export/Import buttons
-
-#### 5.4 Navigation
-- Bottom nav (mobile) or sidebar (desktop)
-- Dashboard, Shifts, Paystubs, Settings
-- Responsive layout
-
-### Testing Strategy
-- Component tests for each view
-- Navigation tests
-- Filter/sort tests
-- Integration tests (add shift → see on dashboard/history)
-
-### Verification Checklist
-- [ ] Dashboard renders correctly
-- [ ] History list functional
-- [ ] Settings save properly
-- [ ] Navigation smooth
-- [ ] All views responsive
-- [ ] Data persists across navigation
-
----
-
-## Phase 6: Paystubs
-
-### Objectives
-- [ ] Build paystub forecast calculator
-- [ ] Build paystub comparison UI
-- [ ] Wire up to dashboard/settings
-- [ ] Add import paystub form
-- [ ] Write tests
-
-### Deliverables
-
-#### 6.1 Paystub View
-- List of paystubs by period
-- For each: forecast vs actual, variance
-- Add/import button
-- Detail view
-
-#### 6.2 Forecast Calculation
-```javascript
-function calculatePaystubForecast(shifts, payPeriod) {
-  // Filter shifts in period
-  // Sum hours, sales, tips
-  // Apply pay rates if set
-  // Return forecast object
-}
-```
-
-#### 6.3 Comparison Display
-- Side-by-side: forecast vs actual
-- Highlight variances
-- Help user verify accuracy
-
-### Testing Strategy
-- Calculator tests
-- UI tests for paystub view
-- Import/export tests
-
-### Verification Checklist
-- [ ] Forecast calculates correctly
-- [ ] Comparison UI displays well
-- [ ] Data persists
-- [ ] Import/export works
-
----
-
-## Phase 7: Export/Import + PWA Updates
-
-### Objectives
-- [ ] JSON backup/restore
-- [ ] CSV export
-- [ ] Update service worker precache
-- [ ] Update manifest
-- [ ] Test offline functionality
-
-### Deliverables
-
-#### 7.1 Export Functions
-- JSON backup (all data)
-- CSV export (shifts only)
-- Proper file naming and download
-
-#### 7.2 Import Functions
-- JSON restore (validate, merge)
-- CSV import (parse, validate)
-- Error handling and recovery
-
-#### 7.3 PWA Updates
-- Update service worker with new modules
-- Update manifest
-- Test offline scenarios
-
-### Testing Strategy
-- Export/import roundtrip tests
-- File format validation
-- Offline mode tests
-- PWA update tests
-
----
-
-## Phase 8-10: QA, Testing, Documentation, Finalization
-
-- Comprehensive testing
-- Accessibility audit
-- Performance profiling
-- Documentation
-- Design review and polish
-- Launch prep
-
----
-
-## Key Principles Throughout
-
-1. **Data Safety First**: All changes are reversible; persist before publishing
-2. **Backward Compatible**: Existing app data must work seamlessly
-3. **Test Everything**: 80%+ code coverage, all workflows tested
-4. **Accessibility**: WCAG 2.1 AA compliance from day one
-5. **Progressive Enhancement**: Simple by default, advanced optional
-6. **No External Dependencies**: Keep it simple, maintainable
-7. **Cloud-Ready**: Storage layer designed for future v1.1 sync
-
----
-
-## Verification for Each Phase
-
-### Before Starting Phase N+1:
-- [ ] All new code tested (Node + browser)
-- [ ] All existing tests still pass (246 baseline)
-- [ ] No regression in functionality
-- [ ] Accessibility verified
-- [ ] Mobile responsive tested
-- [ ] Data persistence confirmed
-
----
-
-## Success Criteria (End of v1.0)
-
-✅ Shift entry: 90 seconds from start to dashboard  
-✅ All features working (entry, dashboard, history, paystubs, settings)  
-✅ Professional, polished UI (not minimal; accessible; dark/light themes)  
-✅ 300+ total tests (Node + browser)  
-✅ Zero data loss scenarios  
-✅ WCAG 2.1 AA compliance  
-✅ Cloud-ready architecture (storage adapter, no hardcoded deps)  
-✅ Comprehensive documentation (user, developer)  
-✅ Works offline as PWA  
-✅ Ready to share with real users  
-
----
-
-## Status & Next Steps
-
-**Current Phase**: 0 - Backend Refactoring Complete ✅
-
-**Next Step**: Phase 1 - Build Centralized State Store
-
-**Start Date**: Now  
-**Estimated Duration**: 2-3 days  
-**Next Checkpoint**: State store + storage layer tested and working
+# Shift Ledger: Product and Refactor Plan
+
+**Status:** Active plan, reconciled 2026-12-02. Implementation is ongoing; no overall refactor or v1.0 completion is claimed.
+
+This is the authoritative plan for the refactor and the related product work. [README](./README.md) describes the app as it exists; [ROADMAP](./ROADMAP.md) holds the broader product backlog. The [original architecture plans](./docs/refactor-history/README.md), [earlier implementation plan](./_archived/V1_IMPLEMENTATION_PLAN_2026-12-02.md), and dashboard proposals preserve ideas and history, not verified progress or automatic approval to implement their details.
+
+## Vision
+
+Make Shift Ledger a reliable, maintainable, polished product that is easy to start using and offers richer capabilities when people need them. Keep the existing depth: flexible reports, multiple workplaces and roles, incomplete shifts, worked-period labels, and existing appearance options. Improve the dashboard and the Work and Pay experiences so people can understand their work and earnings, including workplace-specific pay periods.
+
+The original goal of a substantial architectural improvement remains: clear ownership, understandable flows, isolated business rules, safe persistence, and meaningful end-to-end verification. Extracting modules or generating documentation alone does not meet that goal.
+
+## Evidence-based baseline
+
+| Area | Present in the code | Still to do |
+| --- | --- | --- |
+| Persistence and state | Shift repository uses a shift-only store and synchronous persist-before-publish transactions; settings and workplaces have separate repositories; form state and form undo are separate. Storage adapters, recovery, migration and backup boundaries exist. | Map and verify the full ownership and failure paths. A single app-wide store and live async adapter have **not** been implemented. |
+| Entry | Guided and edit flows, drafts, validation, preview and save exist in the app. The live app uses the production-tested entry coordinator for guided mode, position, navigation and progression; app-specific validation, preview, auto-advance and drafts remain in the app. | Continue clarifying ownership and examine how to simplify the entry experience; existing behavior is a safety baseline, not a mandated future design. |
+| Dashboard | Summary helpers and the dashboard coordinator are used by the live app; it displays totals, week/month summaries and recent shifts. | Verify integration against real workflows; workplace-aware pay periods, richer customization and the redesign are proposals, not delivered features. |
+| Work and Pay | Workplaces, roles, wages and pay-period settings exist; the Paystubs tab is a placeholder. | Design and implement the requested Work and Pay experiences and reconciliation. |
+| Verification | Node and browser test suites have fresh baselines; an application confirmation race affecting rapid restore retry was reproduced and fixed. | Continue verifying workflows, offline updates and failure paths across supported environments. |
+
+The prior plans reused phase numbers for different work. Do not equate historical “Phase 1–5 complete” with the original v1.0 deliverables. The [status page](./docs/refactor-phases/PHASE-STATUS.md) summarizes current evidence.
+
+## Non-negotiable safeguards
+
+- Preserve existing shifts, drafts, settings, workplaces, roles, visual styles, incomplete shifts, worked periods and flexible reports unless the user explicitly approves a change. Simple defaults must not remove advanced capabilities.
+- Preserve missing versus zero, report coverage and reference-only reports, historical role names and hidden values, unknown fields, legacy Double and draft/backup compatibility.
+- Keep saved bytes safe: persist before publishing state, preserve migration/recovery copies and backup rollback, surface failures, and retain unsaved work for retry. Do not silently overwrite unreadable data.
+- Keep direct-file startup and the build-free classic-script PWA working; verify service-worker caching and offline reload for runtime changes.
+- Keep form undo separate from saved-shift undo unless a deliberately designed replacement preserves both semantics. Do not swap the live synchronous persistence path for an async adapter without a reviewed migration and failure model.
+- Prefer cohesive boundaries and clear contracts over line-count targets, speculative cloud infrastructure, a mandatory global store, or a full rewrite. A larger change is appropriate when it demonstrably improves ownership and can be verified safely.
+
+## Workstreams and dependencies
+
+These are named workstreams, not a renumbering of historical phases. Status below is planning status, not a claim that work has begun. Several can be researched in parallel; implementation dependencies are explicit.
+
+### A. Baseline, verification and data safety — first
+
+**Goal:** Know what works and have a trustworthy way to detect regressions.
+
+- [ ] Record the worktree and exact commands, environments and results for the existing Node suites and browser workflow suite. Distinguish Node's `node --test` from Vitest and the browser runner; make sure coordinator tests actually exercise production code.
+- [x] Investigate the previously reported intermittent backup-restore browser failure. A delayed dialog close could cancel the next confirmation; fixed in the app and covered by deterministic browser tests.
+- [ ] Verify save, failed save and retry, edit, incomplete shifts, drafts, backup/restore and rollback, migration/recovery, direct-file startup and offline reload. Note any unavailable checks and track concrete defects.
+- [ ] Document actual storage keys, ownership, write order, recovery, and supported legacy formats against the code.
+
+**Gate:** Reproducible baseline and known gaps recorded; no unverified “zero regressions” claims. Blocking data-safety defects are resolved before changing affected persistence.
+
+### B. Entry and architecture — depends on A's relevant baseline
+
+**Goal:** Make the most coupled workflow understandable and safely changeable, not just smaller.
+
+- [ ] Trace new entry, guided progression, form values, report dialog, drafts, undo/redo, validation, preview, edit, save and retry; describe who owns each state and transition.
+- [ ] Compare the unused entry coordinator with those live behaviors and test the actual module. Decide whether to integrate it, adapt it, or remove it; avoid introducing a second source of truth.
+- [ ] Extract cohesive entry responsibilities in reversible slices; keep DOM focus and rendering with their proper owner. Cover back navigation, role changes, draft restoration, incomplete records, flexible reports and failure paths in real browser workflows.
+- [ ] Review state/store and storage boundaries against actual coupling. Propose a more centralized design only where it improves the app and preserves data/failure semantics; document explicit interfaces, ownership and migration before changing the live write path. Retain the useful existing shift store and repositories.
+- [ ] Assess history, settings and workplace UI boundaries after mapping them; extract where doing so improves comprehension and testing.
+- [ ] Review the guided entry experience for unnecessary friction before committing to further structural changes. Propose improvements and agree on material behavior changes with the user rather than preserving clunky interactions as an end goal.
+
+**Gate:** Documented, coherent entry ownership; production code tested directly; users can enter, resume, edit, preview and save without regressions. Architecture changes must have explicit data and rollback contracts.
+
+### C. Product design: dashboard, Work and Pay — can start alongside A/B
+
+**Goal:** Turn the original vision and the user's request into a consistent, implementable experience.
+
+- [ ] Map current navigation, workplace setup, shift history and Pay placeholder. Define what belongs on Dashboard, Work and Pay and how users move among them.
+- [ ] Design a useful simple default and progressively available power-user controls: workplace context, current pay periods, time ranges, relevant earnings and customizable cards. Preserve access to existing dashboard information and preferences unless an approved migration replaces them.
+- [ ] Reconcile the [original dashboard proposal](./DASHBOARD_REDESIGN_PROPOSAL.md), [refined proposal](./DASHBOARD_REDESIGN_REFINED.md), and [later adjustments](./PHASE_5A_FINAL_ADJUSTMENTS.md): their card defaults and recent-shift recommendations differ. Treat them as options, not decisions.
+- [ ] Specify empty states, no workplace or pay-period configuration, multiple and archived workplaces, incomplete shifts, unknown wages, missing versus zero reports, mobile and keyboard/screen-reader flows.
+- [ ] Decide with the user on material UX or scope changes: navigation and workplace management placement, default/optional cards, onboarding/default workplace behavior, customization depth, and any appearance changes. Do not remove existing themes or workflows by assumption.
+
+**Gate:** Reviewed flows, data definitions and acceptance examples; user approval for consequential behavior and navigation decisions before implementation.
+
+### D. Shared pay-period and earnings foundation — depends on A and approved C semantics
+
+**Goal:** One tested source of truth for dashboard and Pay calculations.
+
+- [ ] Reuse existing workplace `payPeriod` configuration rather than inventing a parallel schema. Define bounds for weekly, biweekly using its anchor date, semimonthly and monthly; resolve semimonthly boundaries explicitly before implementation.
+- [ ] Specify local-date behavior, inclusive boundaries, leap years, daylight-saving changes, overnight shifts and grouping by shift start date; test boundaries and multiple workplaces.
+- [ ] Specify gross estimated wages, tips and other amounts separately, including missing hours/reports, incomplete records, unpaid breaks, absent wages, historical wage changes, and potential double counting. Do not present an estimate as actual take-home pay or manufacture missing values.
+- [ ] Define how changing pay-period settings affects historical periods and how unconfigured workplaces and manually entered periods behave. Any new persisted data requires a compatible backup, migration, recovery and failed-write design.
+
+**Gate:** Shared calculations have explicit examples and focused tests, including no-config, historical and boundary cases; financial limitations are visible to users.
+
+### E. Dashboard and Work experience — depends on C and relevant D calculations
+
+**Goal:** Deliver the substantial, customizable dashboard and Work improvements.
+
+- [ ] Implement the agreed default dashboard, workplace/pay-period summaries, appropriate empty states and clear navigation.
+- [ ] Add agreed power-user customization and useful comparisons in small slices; define preference migration and safe behavior for saved settings.
+- [ ] Implement the agreed Work navigation and workplace/role/history experience without losing existing edit, filtering and management capabilities.
+- [ ] Test real data and accessibility across narrow and wide layouts, multiple workplaces, incomplete shifts, legacy data, customization persistence and failed writes.
+
+**Gate:** End-to-end dashboard and Work workflows match approved designs and preserve existing capabilities and data.
+
+### F. Pay and paystubs — depends on C and D; coordinate navigation with E
+
+**Goal:** Enable people to compare work-derived estimates with actual paystub information.
+
+- [ ] Design pay periods and paystub entry, editing, deletion and review, including workplace association, pay dates, gross/net amounts, deductions and notes where agreed.
+- [ ] Define forecast versus actual comparisons and their limitations; distinguish gross from net, recorded from estimated, and unavailable from zero. Do not claim to compute taxes or payroll accurately without a designed model.
+- [ ] Include unconfigured workplaces/manual periods and rules for later configuration changes. Specify persistence, validation, backup/restore, migration and recovery before implementation.
+- [ ] Test multiple workplaces, period boundaries, partial data, corrections, backup round trips and storage failure/retry.
+
+**Gate:** Usable, understandable reconciliation and safe persistence, not just a placeholder or mockup.
+
+### G. Product polish and release readiness — ongoing, final gate after B/E/F
+
+- [ ] Improve guided onboarding and entry speed without removing advanced workflows. The original 90-second target is an aspiration: define a representative scenario and measure it with real users before claiming it.
+- [ ] Review design consistency, mobile responsiveness, light/dark modes and existing styles; obtain approval before removing or replacing user options.
+- [ ] Run keyboard, focus, contrast, zoom/reflow and screen-reader checks against WCAG 2.1 AA; record actual results rather than asserting compliance.
+- [ ] Verify current browsers/devices as available, offline install/update, direct-file startup, export/import, corruption and quota handling, data preservation, and performance with representative larger datasets.
+- [ ] Update user/developer documentation to match shipped behavior; record known issues, deployment and rollback steps. Confirm launch scope with the user before claiming release readiness.
+
+**Gate:** Agreed launch workflows and acceptance criteria pass with evidence; unresolved issues and untested environments are explicit.
+
+## Next concrete slice
+
+Continue workstream B by evaluating guided-entry friction and ownership together. Report evidence and agree on material design choices before changing user-facing behavior. Do not declare a workstream complete based on a test count, a new module, a diagram, or a document.
+
+## Verification and documentation rules
+
+For each implementation slice, run the smallest relevant existing tests, add focused regression tests for changed behavior, and run browser workflows for UI integration. At integration checkpoints run the full applicable Node and browser suites; report exact commands, results and limitations. Use an isolated localhost origin for browser tests, never run two test pages on it concurrently, and stop temporary servers. For script changes check script load order, service-worker precache/version, direct-file startup and offline reload. Exercise persistence failure and retry when affected.
+
+Update this plan and [status page](./docs/refactor-phases/PHASE-STATUS.md) only when supported by code and verification evidence. Update [README](./README.md) for shipped behavior and [ROADMAP](./ROADMAP.md) for product priorities. Historical reports are snapshots, not current requirements. The [documentation guide](./DOCUMENTATION_MAINTENANCE.md) explains the maintenance policy.

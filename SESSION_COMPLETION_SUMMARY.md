@@ -1,5 +1,7 @@
 # Session Completion Summary: v1.0 Planning & Documentation
 
+> Historical session report, not current status or approval for all listed decisions. See the [active plan](./V1_IMPLEMENTATION_PLAN.md) and [current status](./docs/refactor-phases/PHASE-STATUS.md).
+
 **Date**: 2026-12-02  
 **Duration**: This session  
 **Status**: ✅ Planning Complete, Documentation Established, Ready for Phase 1

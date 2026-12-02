@@ -20,8 +20,8 @@ Each card reads `**Title** · tags` followed by a short description. Tags: `bug`
 
 ## In progress
 
-**v1.0 Redesign** · Phases 6-9 (Phases 0-5 Complete)  
-Transformation to professional, maintainable product. ✅ Core modules extracted and tested. ⏳ Next: Dashboard redesign with Modern Minimalist aesthetic, Paystubs feature, QA, and launch preparation. See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for details.
+**Product and architecture refactor** · `data` `dashboard` `shift-form` `tests`
+Planning reconciled; implementation remains ongoing. Establish a trustworthy baseline and entry ownership, then build the agreed dashboard, Work and Pay experiences with data safety and accessibility. See the [active implementation plan](./V1_IMPLEMENTATION_PLAN.md) and [current status](./docs/refactor-phases/PHASE-STATUS.md).
 
 ---
 
@@ -37,8 +37,8 @@ _Nothing is ready. Move the next Backlog item here once it is designed enough to
 
 ### Shift form
 
-- **Save partially filled shifts** · `shift-form` `data` `history`
-  Support recording a sales report even when hours are not yet known, then completing the shift later. Only the date is required; show an "Incomplete" badge on history and detail cards, list missing fields in review, and add an Incomplete filter. Missing hours show as a dash and are excluded from hour totals; preserve recorded sales and tips rather than treating missing values as zero. Design how partial records contribute to each total and rate, sort blanks last, and show a missing workplace as "No workplace" in filters. Validate values that are provided, including paired break times. `?` How should the user save and later complete an incomplete record, and how should intentionally omitted or inapplicable fields differ from missing information?
+- **Refine incomplete-shift reporting** · `shift-form` `data` `history`
+  Saving and later editing incomplete shifts already exist. Review how partial records contribute to totals and rates, distinguish missing from intentionally omitted or inapplicable values, and preserve recorded amounts. Any changes require explicit semantics and regression tests.
 - **Make double-shift report selection and entry clear** · `bug` `shift-form` `reports`
   Investigate the reported flow where a double shift asks which reports are available but does not offer a way to select them. Explore independent Yes/No choices for each lunch, dinner, and whole-double sales report, followed by amounts for available reports, then the equivalent flow for tip reports. Do not require unavailable report forms; keep sales and tip coverage independent, preserve saved report data, and avoid double-counting totals. `?` Is this the best interaction, and how can it accommodate shifts that are not lunch or dinner? Coordinate with the shift-type idea below.
 - **Clarify entry, edit, and preview headings** · `shift-form` `design`
@@ -151,7 +151,7 @@ Plan these together; they share dashboard code. Start with the stat layout.
 
 ## Done
 
-Newest first.
+Historical milestones, newest first. Individual entries may describe an older workflow; use the [README](./README.md) and live code for current behavior.
 
 - Unfinished shift drafts: new-shift entry auto-saves one local draft separately from saved shifts. Re-entering shift creation offers Resume, Discard, or Not now; drafts are not included in history, totals, backups, or CSV and do not expire. A successful shift save clears the draft.
 - Shift entry flow: every new shift ends in an Edit phase (all fields, Review and Cancel, no Back) and then a Review phase that shows the shift as an opened shift card with Edit, Save and Cancel. Guided entry is only reachable from the start. Cancel always confirms. Back gestures and the browser Back button step back one stage (question, Review → Edit, then a discard prompt) instead of closing the entry. Leaving with Cancel or Save no longer leaves a stale New Shift screen in history. The Edit phase has Undo and Redo buttons plus Ctrl/Cmd+Z and Ctrl+Y (Ctrl/Cmd+Shift+Z); shortcuts leave text fields to the browser's own undo, and snapshots are taken when a change is committed. The undo and redo buttons sit in a sticky bar that appears after the first change and announces what was undone or redone. Guided, manual and editing a saved shift share one Edit screen with the same Yes/No questions (break, sales report, tips report, notes), where a "No" hides that question's inputs. Manual entry shows the whole form from the start, before a date is picked.
@@ -174,7 +174,7 @@ Newest first.
 - Workplace filter, role-aware Job filter, "Role · Workplace" cards, and a Workplace CSV column in history.
 - Roles that don't track sales or tip reports, with the shift form hiding report fields for them.
 - Workplace and role selection when logging shifts, role templates that prefill empty fields only, and per-workplace pay periods.
-- Workplaces and roles managed in Settings, with skippable first-run setup, job-name migration, and version 2 backups. Specified in [WORKPLACES_SPEC.md](WORKPLACES_SPEC.md).
+- Workplaces and roles managed in Settings, with skippable first-run setup, job-name migration, and version 2 backups. See the historical [workplace specification](./docs/specifications/WORKPLACES_SPEC.md).
 - Explicit report coverage: single shifts can be saved with no report, shown as "No report" rather than $0.00 in history, recent activity, and CSV.
 - Reliable PWA refresh and update behavior, with automatic checks when returning online or to the foreground and a reload safeguard for unsaved shifts.
 - Accessibility pass: skip link, focus moved to the page heading on navigation, quick-navigation names matching visible text, plain disclosure for shift actions, and reduced-motion support.

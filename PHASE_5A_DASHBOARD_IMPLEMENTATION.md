@@ -1,5 +1,7 @@
 # Phase 5A: Dashboard Redesign - Implementation Plan
 
+> Historical implementation sketch, not the current build plan. Its assumptions, APIs, test commands, schema and timeline require review; in particular, reuse existing workplace pay-period settings and account for semimonthly periods. See the [active plan](./V1_IMPLEMENTATION_PLAN.md).
+
 **Goal**: Build workplace-centric, pay-period-aware dashboard with customizable cards  
 **Timeline**: 3 days (12-13 hours of focused work)  
 **Status**: Ready to start  

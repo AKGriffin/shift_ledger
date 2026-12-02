@@ -38,16 +38,9 @@ The service worker caches the app shell and static assets, including the standal
 
 ## Project direction & current work
 
-**Current Status**: v1.0 Refactoring - Phases 1-5 Complete, Phase 6+ Planning  
-See [V1_LAUNCH_SUMMARY.md](./V1_LAUNCH_SUMMARY.md) for the v1.0 vision and [V1_IMPLEMENTATION_PLAN.md](./V1_IMPLEMENTATION_PLAN.md) for the detailed phase breakdown.
+**Current status:** The refactor and product work are ongoing, not complete. Repositories, a shift-only store and several helpers are in use; the entry coordinator is not wired into the live entry flow. The proposed workplace-aware dashboard and Pay experience remain to be designed and built.
 
-**v1.0 Progress**: 
-- ✅ Phases 0-5: Backend refactoring + modular extraction + integration complete
-- ⏳ Next: Dashboard redesign, Paystubs, Final QA & launch
-
-**v1.0 Focus**: Transform from powerful personal tool into polished, shareable product with professional design, centralized state management, and 90-second shift entry workflow.
-
-See [ROADMAP.md](./ROADMAP.md) for planned improvements and product direction. The [refactor plan](./REFACTOR_PLAN.md) records current architecture work and links to the preserved historical plans. Use GitHub Issues to track detailed bug reports and implementation work.
+The [implementation plan](./V1_IMPLEMENTATION_PLAN.md) is the authoritative roadmap for the refactor and product work; the [status page](./docs/refactor-phases/PHASE-STATUS.md) distinguishes existing foundations from outstanding work. See the [product vision](./V1_LAUNCH_SUMMARY.md), [broader roadmap](./ROADMAP.md), and [documentation index](./docs/INDEX.md). Use GitHub Issues to track detailed bugs and implementation work.
 
 **Documentation**: See [DOCUMENTATION_MAINTENANCE.md](./DOCUMENTATION_MAINTENANCE.md) for guidelines on keeping documentation updated during development.
 
@@ -62,6 +55,14 @@ node --test tests\shift-math.node.test.js tests\shift-time.node.test.js tests\wo
 ```
 
 These tests cover shift calculations and validation, shift presentation, dashboard summaries, shift-history filtering and sorting, CSV generation, workplace and settings rules, app data persistence, the store and shift repositories, the storage adapter, backup parsing and recovery, and shift loading and recovery; they do not replace the browser workflow tests.
+
+The coordinator test files can also be run with Node:
+
+```powershell
+node --test tests\shift-entry-coordinator.node.test.js tests\shift-dashboard-coordinator.node.test.js
+```
+
+The entry-coordinator test constructs a separate mock implementation rather than exercising the shipped coordinator; a pass does not verify its integration. The live entry script does not use that coordinator.
 
 ## Refactor foundation
 
@@ -89,7 +90,7 @@ The `assets/js/shift-history.js` module owns pure shift filtering and sorting fo
 
 The `assets/js/shift-form-history.js` module manages shift-form undo and redo snapshots. The UI retains form capture and restoration, keyboard handling, and history messages; this history is separate from the shift store.
 
-The `assets/js/dashboard-summary.js` module calculates dashboard totals and local week and month ranges. The UI retains formatting and rendering; incomplete shifts remain excluded from summaries.
+The `assets/js/dashboard-summary.js` module calculates dashboard totals and local week and month ranges. The live dashboard coordinator orchestrates those calculations; the UI retains formatting and rendering. Incomplete shifts remain excluded from summaries.
 
 The `assets/js/shift-presentation.js` module provides shared report-status, worked-period, and overnight-display helpers for the UI and CSV export.
 
@@ -139,6 +140,7 @@ CSV exports include all saved shifts. Flexible reports for both single and doubl
 ├── manifest.webmanifest
 ├── ROADMAP.md
 ├── REFACTOR_PLAN.md
+├── V1_IMPLEMENTATION_PLAN.md
 ├── sw.js
 ├── assets/
 │   ├── css/

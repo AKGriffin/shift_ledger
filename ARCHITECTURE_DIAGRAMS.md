@@ -1,5 +1,7 @@
 # Phase 5: Integration Architecture Diagram
 
+> Historical dashboard-integration snapshot, not an overall architecture or completion assessment. The live app uses the dashboard coordinator, but the entry coordinator is not wired into its live flow and the app-wide store is not complete. Test counts, line counts and production-readiness claims below were not reverified. See the [current plan](./V1_IMPLEMENTATION_PLAN.md) and [status](./docs/refactor-phases/PHASE-STATUS.md).
+
 ## Data Flow: Dashboard Rendering
 
 ```

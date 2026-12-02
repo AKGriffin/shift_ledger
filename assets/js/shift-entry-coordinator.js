@@ -21,12 +21,13 @@ window.ShiftEntryCoordinator = (() => {
 
     class EntryCoordinator {
         constructor(options) {
-            this.getSteps = options.getSteps || (() => []);
+            this.getSteps = options.getSteps;
             this.getFormElement = options.getFormElement || (() => null);
             this.getFields = options.getFields || (() => ({}));
             this.onModeChange = options.onModeChange || (() => {});
             this.onStepChange = options.onStepChange || (() => {});
             this.onFocusRequest = options.onFocusRequest || (() => {});
+            this.onProgress = options.onProgress || (() => {});
             this.getEditorOpenStatus = options.getEditorOpenStatus || (() => false);
             this.getIncompleteWorkplaceStatus = options.getIncompleteWorkplaceStatus || (() => false);
             this.onReviewModeRequested = options.onReviewModeRequested || (() => {});
@@ -77,7 +78,7 @@ window.ShiftEntryCoordinator = (() => {
 
             // Restore saved position
             const steps = this.getVisibleSteps();
-            const savedElement = document.getElementById(savedStep.id || "");
+            const savedElement = steps.find((step) => step.id === (savedStep.id || ""));
             const stepIndex = savedElement ? steps.indexOf(savedElement) : -1;
 
             if (stepIndex >= 0) {
@@ -94,6 +95,22 @@ window.ShiftEntryCoordinator = (() => {
         }
 
         /**
+         * Synchronize position after the caller changes step visibility or restores a draft.
+         * @param {Element|null} step - Current visible step
+         * @param {number} index - Fallback index when the step is not visible
+         * @returns {void}
+         */
+        setPosition(step, index) {
+            const steps = this.getVisibleSteps();
+            const visibleIndex = step ? steps.indexOf(step) : -1;
+            this.currentStepIndex = visibleIndex >= 0
+                ? visibleIndex
+                : Math.max(0, Math.min(steps.length, Number.isInteger(index) ? index : 0));
+            this.currentStep = steps[this.currentStepIndex] || null;
+            this.autoAdvanceAttempted = false;
+        }
+
+        /**
          * Move to next step (forward navigation)
          * @returns {boolean} true if moved, false if at end
          */
@@ -107,16 +124,14 @@ window.ShiftEntryCoordinator = (() => {
                 return false;
             }
 
-            const steps = this.getVisibleSteps();
-
             // At end: Request review mode
-            if (this.currentStepIndex >= steps.length) {
+            if (this.currentStepIndex >= this.getStepCount()) {
                 this.requestReview();
                 return true;
             }
 
             // Mark progress on first two steps (date and workplace)
-            const currentStep = steps[this.currentStepIndex];
+            const currentStep = this.getVisibleSteps()[this.currentStepIndex];
             if (currentStep?.id === "shift-date-card") {
                 this.markProgress("workplace", true);
                 if (!this.getIncompleteWorkplaceStatus()) {
@@ -126,6 +141,7 @@ window.ShiftEntryCoordinator = (() => {
                 this.markProgress("details", true);
             }
 
+            const steps = this.getVisibleSteps();
             this.autoAdvanceAttempted = false;
             this.currentStepIndex = Math.max(0, Math.min(steps.length, this.currentStepIndex + 1));
             this.currentStep = steps[this.currentStepIndex] || null;
@@ -324,6 +340,10 @@ window.ShiftEntryCoordinator = (() => {
          * @returns {Array<Element>}
          */
         getVisibleSteps() {
+            if (this.getSteps) {
+                return this.getSteps();
+            }
+
             const container = this.getFormElement();
             if (!container) {
                 return [];
@@ -354,9 +374,7 @@ window.ShiftEntryCoordinator = (() => {
          * @returns {void}
          */
         markProgress(key, value) {
-            // Notify caller to update shiftFormProgress
-            // This is typically done via onStepChange callback or separate handler
-            // Not directly managed by this coordinator
+            this.onProgress({ key, value });
         }
 
         /**

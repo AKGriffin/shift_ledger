@@ -1,5 +1,7 @@
 # Shift Ledger Dashboard Redesign Proposal
 
+> Historical proposal, not an approved implementation specification. Card defaults, navigation and behavior need reconciliation with the other proposals and user review; see the [active plan](./V1_IMPLEMENTATION_PLAN.md).
+
 **Date**: 2026-12-02  
 **Goal**: Transform dashboard from generic "all-time totals" to **workplace-centric, pay-period-aware, customizable card system**  
 **Audience**: Restaurant/service workers with varying technical comfort and data needs  

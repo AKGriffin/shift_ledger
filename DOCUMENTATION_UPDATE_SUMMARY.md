@@ -1,5 +1,7 @@
 # Documentation Update Summary
 
+> Historical session report. Its claims that phases 1–5 and all integrations were complete are incorrect; use the [current status](./docs/refactor-phases/PHASE-STATUS.md).
+
 **Date**: 2026-12-02  
 **Commit**: 39a2968  
 **Status**: ✅ Complete  
