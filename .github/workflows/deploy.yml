@@ -1,0 +1,48 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches:
+      - production
+      - main
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    
+    strategy:
+      matrix:
+        node-version: [18.x]
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: 'shift_ledger/package-lock.json'
+      
+      - name: Install dependencies
+        working-directory: ./shift_ledger
+        run: npm ci
+      
+      - name: Run tests
+        working-directory: ./shift_ledger
+        run: npm test
+      
+      - name: Build with Vite
+        working-directory: ./shift_ledger
+        run: npm run build
+        env:
+          CI: true
+      
+      - name: Deploy to GitHub Pages
+        if: github.ref == 'refs/heads/production' || github.ref == 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./shift_ledger/dist
+          cname: false
