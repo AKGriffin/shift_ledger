@@ -1,5 +1,5 @@
 import { describe, expect, test } from "./assert.js";
-import { withApp } from "./app-harness.js";
+import { SHIFT_DRAFT_STORAGE_KEY, withApp } from "./app-harness.js";
 
 function advanceToReports(app) {
     for (let i = 0; i < 20; i += 1) {
@@ -10,6 +10,35 @@ function advanceToReports(app) {
 }
 
 describe("Guided entry flow", () => {
+    test("saves the next position before focusing it", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        const workplace = app.element("#shift-workplace");
+        const focus = workplace.focus;
+        const draftsAtFocus = [];
+        workplace.focus = function (...args) {
+            draftsAtFocus.push(app.savedDraft());
+            return focus.apply(this, args);
+        };
+
+        app.element("#guided-next").click();
+
+        expect(draftsAtFocus).toHaveLength(1);
+        expect(draftsAtFocus[0].step.id).toBe("shift-workplace-card");
+        expect(app.doc.activeElement).toBe(workplace);
+    }));
+
+    test("coordinator progression reveals workplace and detail steps", () => withApp((app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+
+        app.element("#guided-next").click();
+        expect(app.element("#shift-workplace-card").hidden).toBe(false);
+        expect(app.savedDraft().progress.workplace).toBe(true);
+
+        app.element("#guided-next").click();
+        expect(app.element("#shift-details").hidden).toBe(false);
+        expect(app.savedDraft().progress.details).toBe(true);
+    }));
+
     test("skips unanswered prompts and opens edit with validation errors", () => withApp((app) => {
         app.openView("new-shift", { entryMode: "guided" });
         for (let i = 0; i < 20 && !app.element("#guided-next").hidden; i += 1) {
@@ -94,6 +123,43 @@ describe("Guided entry flow", () => {
         expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("beer");
         expect(doc.querySelector("#add-report-label").value).toBe("Dinner");
         expect(doc.querySelector("#add-report-baw-sales").value).toBe("17.50");
+    }));
+
+    test("restores a guided question by id when the saved index no longer matches", () => withApp(async (app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        const draft = app.savedDraft();
+        draft.step = { id: "guided-notes-question", index: 0, review: false };
+        app.win.localStorage.setItem(SHIFT_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+        const loaded = new Promise((resolve) => app.frame.addEventListener("load", resolve, { once: true }));
+        app.win.location.reload();
+        await loaded;
+        const doc = app.frame.contentDocument;
+        expect(doc.querySelector("#guided-question").textContent).toContain("notes for this shift");
+        expect(doc.querySelector("#guided-notes-question").classList.contains("guided-current")).toBe(true);
+    }));
+
+    test("restores the report question after skipped sales and can navigate back", () => withApp(async (app) => {
+        app.openView("new-shift", { entryMode: "guided" });
+        advanceToReports(app);
+        app.element("#add-flexible-report").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-no-sales").checked = true;
+        app.fire(app.element("#add-report-no-sales"), "change");
+        app.element("#add-report-next").click();
+        app.element("#add-report-next").click();
+        app.element("#add-report-cc-tips").value = "17.50";
+        app.fire(app.element("#add-report-cc-tips"), "input");
+        const loaded = new Promise((resolve) => app.frame.addEventListener("load", resolve, { once: true }));
+        app.win.location.reload();
+        await loaded;
+        const doc = app.frame.contentDocument;
+        expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("cc tips");
+        expect(doc.querySelector("#add-report-no-sales").checked).toBe(true);
+        expect(doc.querySelector("#add-report-cc-tips").value).toBe("17.50");
+        doc.querySelector("#add-report-back").click();
+        expect(doc.querySelector("#add-report-dialog-title").textContent).toContain("tips numbers");
     }));
 
     test("counts later reports and replaces earlier whole-shift reports", () => withApp((app) => {

@@ -1,0 +1,80 @@
+╔════════════════════════════════════════════════════════════════╗
+║          BROWSER TEST REFACTORING - QUICK ANALYSIS             ║
+╚════════════════════════════════════════════════════════════════╝
+
+CURRENT STATE:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+• Test framework:  Custom iframe-based harness
+• Test runner:     Custom run-tests.js
+• DOM simulation:  Real browser (Playwright/jsdom simulation)
+• Execution:       Sequential only (can't parallelize)
+• Total tests:     454 (180 Node + 274 Browser)
+• Est. time:       35-50 seconds for full run
+• Problem:         Slow, clunky, hard to debug, can't parallelize
+
+PAIN POINTS:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Speed Issues:
+  ❌ iframe overhead for each test
+  ❌ Sequential execution (no parallelization)
+  ❌ Full browser simulation (500ms per test)
+  ❌ Can't use CPU parallelism
+
+Clunkiness Issues:
+  ❌ 300+ lines of custom harness code
+  ❌ Manual localStorage save/restore
+  ❌ Lots of polling loops (await setTimeout)
+  ❌ Custom test framework reinvents the wheel
+  ❌ Hard to integrate with standard tools
+
+Developer Experience:
+  ❌ No watch mode (need full rerun)
+  ❌ No code coverage easily
+  ❌ Can't use debugger across iframe boundary
+  ❌ Error messages from inside iframe are hard to trace
+
+RECOMMENDED SOLUTION: Vitest + jsdom
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+✅ FAST:          10-15 seconds (10-50x faster than iframe)
+✅ PARALLEL:      Run 8-16 tests simultaneously
+✅ STANDARD:      Uses Vitest (industry standard)
+✅ DEVELOPER-FRIENDLY: Watch mode, coverage, debugger support
+✅ MAINTAINABLE:  Standard test patterns, less custom code
+✅ COMPATIBLE:    Works with existing app code, no changes needed
+
+PERFORMANCE ESTIMATE:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Current setup:
+  180 Node tests:   15 seconds
+  274 Browser tests: 30-50 seconds
+  Total:           45-65 seconds
+
+Vitest + jsdom:
+  180 Node tests:   15 seconds (unchanged)
+  274 Browser tests: 5-10 seconds (5x faster)
+  With parallel:    10-15 seconds (4-6x faster overall!)
+
+MIGRATION EFFORT:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Phase 1 (Setup):        30 minutes
+Phase 2 (Migrate):      2-3 hours
+Phase 3 (Rollout):      1-2 hours
+Phase 4 (Polish):       30 minutes
+─────────────────────────────
+Total:                  4-6 hours
+
+OPTIONS:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+A) Vitest + jsdom only           [RECOMMENDED - Best balance]
+B) Vitest + jsdom + Real browser [Hybrid - Maximum coverage]
+C) Upgrade Playwright            [Not recommended - too slow]
+
+KEY QUESTIONS BEFORE STARTING:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. Keep all 274 tests or prioritize/reduce?
+2. Need service worker tests?
+3. Want coverage reporting?
+4. Want to migrate to TypeScript?
+5. Keep Node tests? (YES - they're great!)
+
+DETAILED ANALYSIS: See BROWSER_TEST_REFACTORING_STRATEGY.md

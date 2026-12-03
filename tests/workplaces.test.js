@@ -1,282 +1,8 @@
 import { describe, expect, test } from "./assert.js";
 import { makeShift, PRE_WORKPLACES_STORAGE_KEY, withApp } from "./app-harness.js";
-
-const { Workplaces } = window;
-
-const sampleData = () => ({
-    version: 1,
-    setupDismissed: true,
-    workplaces: [{
-        id: "wp-1",
-        name: "Bistro",
-        archived: false,
-        roles: [
-            { id: "r-1", name: "Server", archived: false },
-            { id: "r-2", name: "Bartender", archived: false },
-        ],
-    }],
-});
-
-const sampleDataWithTemplate = () => ({
-    version: 1,
-    setupDismissed: true,
-    workplaces: [{
-        id: "wp-1",
-        name: "Bistro",
-        archived: false,
-        payPeriod: { type: "weekly", anchorDate: "2026-10-19" },
-        roles: [
-            {
-                id: "r-1",
-                name: "Server",
-                archived: false,
-                template: {
-                    mealPeriod: "Dinner",
-                    clockIn: "16:00",
-                    clockOut: "22:00",
-                    breakStart: "19:00",
-                    breakEnd: "19:30",
-                },
-            },
-            { id: "r-2", name: "Bartender", archived: false },
-        ],
-    }],
-});
+import { sampleData, sampleDataWithTemplate } from "./workplace-fixtures.js";
 
 const tick = (win) => new Promise((resolve) => win.setTimeout(resolve, 50));
-
-describe("Workplaces data module", () => {
-    test("validates names, including duplicates among active siblings", () => {
-        const data = sampleData();
-        expect(Workplaces.validateName("  ", data.workplaces, "workplace")).toBe("Enter a name.");
-        expect(Workplaces.validateName("bistro", data.workplaces, "workplace")).toContain("already have");
-        expect(Workplaces.validateName("Bistro", data.workplaces, "workplace", "wp-1")).toBe("");
-        expect(Workplaces.validateName("x".repeat(61), data.workplaces, "workplace")).toContain("60");
-    });
-
-    test("normalizes workplace label suggestions and validates edits", () => {
-        const data = sampleData();
-        data.workplaces[0].labelSuggestions = ["  Brunch  ", "brunch", "", "Late   Night"];
-        expect(Workplaces.normalizeData(data).workplaces[0].labelSuggestions).toEqual(["Brunch", "Late Night"]);
-        expect(Workplaces.normalizeData(sampleData()).workplaces[0].labelSuggestions).toBeUndefined();
-        expect(Workplaces.parseLabelSuggestions("Brunch, brunch\nOvernight").labels).toEqual(["Brunch", "Overnight"]);
-        expect(Workplaces.parseLabelSuggestions("x".repeat(61)).error).toContain("60 characters");
-        expect(Workplaces.setLabelSuggestions(data, "wp-1", ["  Event ", "event", "Catering"]).item.labelSuggestions)
-            .toEqual(["Event", "Catering"]);
-        expect(Workplaces.setLabelSuggestions(data, "wp-1", ["x".repeat(61)]).error).toContain("60 characters");
-        expect(Workplaces.setLabelSuggestions(data, "missing", []).error).toContain("no longer exists");
-        expect(() => Workplaces.normalizeData({
-            ...sampleData(),
-            workplaces: [{ ...sampleData().workplaces[0], labelSuggestions: "Brunch" }],
-        })).toThrow("Shift label suggestions");
-    });
-
-    test("maps the legacy report switch to capabilities and survives normalization", () => {
-        const data = sampleData();
-        Workplaces.setTracksReports(data, "r-1", false);
-        expect(data.workplaces[0].roles[0].tracksSales).toBe(false);
-        expect(data.workplaces[0].roles[0].receivesTips).toBe(false);
-        expect(data.workplaces[0].roles[0].tipsOut).toBe(false);
-        expect(data.workplaces[0].roles[0].receivesTipOut).toBe(false);
-        expect(Workplaces.normalizeData(data).workplaces[0].roles[0].tracksSales).toBe(false);
-        Workplaces.setTracksReports(data, "r-1", true);
-        expect(data.workplaces[0].roles[0].tracksSales).toBeUndefined();
-        expect(data.workplaces[0].roles[0].receivesTips).toBeUndefined();
-        expect(Workplaces.setTracksReports(data, "nope", false).error).toBeTruthy();
-    });
-
-    test("stores independent capabilities while migrating legacy no-report roles", () => {
-        const data = sampleData();
-        const saved = Workplaces.setRoleCapabilities(data, "r-1", {
-            tracksSales: false,
-            receivesTips: true,
-            tipsOut: false,
-            receivesTipOut: true,
-        });
-        expect(saved.item.tracksSales).toBe(false);
-        expect(saved.item.receivesTips).toBeUndefined();
-        expect(saved.item.tipsOut).toBe(false);
-        expect(Workplaces.getRoleCapabilities(saved.item)).toEqual({
-            tracksSales: false,
-            receivesTips: true,
-            tipsOut: false,
-            receivesTipOut: true,
-        });
-
-        const legacy = { ...sampleData().workplaces[0].roles[0], tracksReports: false };
-        expect(Workplaces.getRoleCapabilities(legacy)).toEqual({
-            tracksSales: false,
-            receivesTips: false,
-            tipsOut: false,
-            receivesTipOut: false,
-        });
-        expect(Workplaces.normalizeData({
-            ...sampleData(),
-            workplaces: [{ ...sampleData().workplaces[0], roles: [legacy] }],
-        }).workplaces[0].roles[0].tracksSales).toBe(false);
-        expect(Workplaces.setRoleCapabilities(data, "r-1", {}).error).toContain("not valid");
-        expect(() => Workplaces.normalizeData({
-            ...sampleData(),
-            workplaces: [{
-                ...sampleData().workplaces[0],
-                roles: [{ id: "bad-role", name: "Bad role", tracksSales: "false" }],
-            }],
-        })).toThrow("capability");
-    });
-
-    test("stores optional hourly wages and validates restored values", () => {
-        const data = sampleData();
-        expect(Workplaces.setHourlyWage(data, "r-1", "18.75").item.hourlyWage).toBe(18.75);
-        expect(Workplaces.normalizeData(data).workplaces[0].roles[0].hourlyWage).toBe(18.75);
-        expect(Workplaces.setHourlyWage(data, "r-1", "").item.hourlyWage).toBeUndefined();
-        expect(Workplaces.setHourlyWage(data, "r-1", "-1").error).toContain("non-negative");
-        expect(Workplaces.setHourlyWage(data, "missing", 20).error).toContain("no longer exists");
-        expect(() => Workplaces.normalizeData({
-            ...sampleData(),
-            workplaces: [{
-                ...sampleData().workplaces[0],
-                roles: [{ id: "r-1", name: "Server", hourlyWage: -5 }],
-            }],
-        })).toThrow("hourly wage");
-    });
-
-    test("adds, renames, archives and deletes", () => {
-        const data = sampleData();
-        const role = Workplaces.addRole(data, "wp-1", "Host").item;
-        expect(Workplaces.addRole(data, "wp-1", "server").error).toBeTruthy();
-        expect(Workplaces.rename(data, "role", role.id, "Expo").item.name).toBe("Expo");
-        expect(Workplaces.setArchived(data, "role", role.id, true).item.archived).toBe(true);
-        expect(Workplaces.remove(data, "role", role.id, []).error).toBeUndefined();
-        expect(data.workplaces[0].roles).toHaveLength(2);
-    });
-
-    test("blocks deleting items that saved shifts use", () => {
-        const data = sampleData();
-        const shifts = [makeShift({ workplaceId: "wp-1", roleId: "r-1" })];
-        expect(Workplaces.remove(data, "role", "r-1", shifts).error).toContain("archived");
-        expect(Workplaces.remove(data, "workplace", "wp-1", shifts).error).toContain("archived");
-        expect(Workplaces.remove(data, "role", "r-2", shifts).error).toBeUndefined();
-    });
-
-    test("blocks unarchiving into a name conflict", () => {
-        const data = sampleData();
-        Workplaces.setArchived(data, "role", "r-1", true);
-        Workplaces.addRole(data, "wp-1", "Server");
-        expect(Workplaces.setArchived(data, "role", "r-1", false).error).toContain("Rename");
-    });
-
-    test("parses role names and finds distinct jobs", () => {
-        expect(Workplaces.parseRoleNames("Server, bartender,\nserver,  ").names).toEqual(["Server", "bartender"]);
-        expect(Workplaces.parseRoleNames("x".repeat(61)).error).toBeTruthy();
-        const jobs = Workplaces.distinctJobs([makeShift({ job: "Server" }), makeShift({ job: "server " }), makeShift({ job: "Host" })]);
-        expect(jobs).toEqual(["Server", "Host"]);
-    });
-
-    test("links only shifts whose job matches a role and keeps the job", () => {
-        const data = sampleData();
-        const shifts = [makeShift({ job: "server" }), makeShift({ job: "Host" })];
-        const { shifts: linked, changed } = Workplaces.linkShifts(shifts, data.workplaces[0]);
-        expect(changed).toBe(1);
-        expect(linked[0].roleId).toBe("r-1");
-        expect(linked[0].workplaceId).toBe("wp-1");
-        expect(linked[0].job).toBe("server");
-        expect(linked[1].roleId).toBeUndefined();
-    });
-
-    test("rejects invalid stored data", () => {
-        const bad = sampleData();
-        bad.workplaces.push({ ...bad.workplaces[0] });
-        expect(() => Workplaces.normalizeData(bad)).toThrow();
-    });
-
-    test("saves templates and pay periods with validation", () => {
-        const data = sampleData();
-        expect(Workplaces.setTemplate(data, "r-1", {
-            mealPeriod: "Lunch",
-            clockIn: "10:00",
-            clockOut: "15:00",
-        }).item.template.mealPeriod).toBe("Lunch");
-        expect(data.workplaces[0].roles[0].template.useTimes).toBe(true);
-        expect(data.workplaces[0].roles[0].template.useBreak).toBeUndefined();
-        expect(Workplaces.setTemplate(data, "r-1", {
-            useTimes: true,
-            useBreak: true,
-            clockIn: "",
-            clockOut: "",
-        }).item.template).toEqual({ useTimes: true, useBreak: true });
-        expect(Workplaces.setTemplate(data, "r-1", {
-            useTimes: false,
-            useBreak: false,
-            clockIn: "10:00",
-            clockOut: "15:00",
-            breakStart: "12:00",
-            breakEnd: "12:30",
-        }).item.template).toBeUndefined();
-        expect(Workplaces.setTemplate(data, "r-1", { breakStart: "12:00" }).error).toContain("both break times");
-        expect(Workplaces.setTemplate(data, "r-1", { useTimes: "true" }).error).toContain("default time");
-        expect(Workplaces.setPayPeriod(data, "wp-1", { type: "weekly", startDay: "monday" }).item.payPeriod)
-            .toEqual({ type: "weekly", startDay: "monday" });
-        expect(Workplaces.setPayPeriod(data, "wp-1", {
-            type: "biweekly",
-            startDay: "friday",
-            anchorDate: "2026-10-16",
-        }).item.payPeriod).toEqual({ type: "biweekly", startDay: "friday", anchorDate: "2026-10-16" });
-        expect(Workplaces.setPayPeriod(data, "wp-1", {
-            type: "biweekly",
-            startDay: "monday",
-            anchorDate: "2026-10-16",
-        }).error).toContain("selected start weekday");
-        expect(Workplaces.setPayPeriod(data, "wp-1", { type: "biweekly", startDay: "monday" }).error)
-            .toContain("reference date");
-        expect(Workplaces.setPayPeriod(data, "wp-1", { type: "weekly", startDay: "funday" }).error)
-            .toContain("weekday");
-    });
-
-    test("migrates legacy pay-period anchors and validates workplace dates", () => {
-        const data = sampleDataWithTemplate();
-        const normalized = Workplaces.normalizeData(data).workplaces[0];
-        expect(normalized.payPeriod).toEqual({ type: "weekly", startDay: "monday" });
-
-        expect(Workplaces.setDates(data, "wp-1", {
-            startDate: "2020-03-10",
-            endDate: "2026-10-29",
-        }).item).toBe(data.workplaces[0]);
-        const datedWorkplace = Workplaces.normalizeData(data).workplaces[0];
-        expect(datedWorkplace.startDate).toBe("2020-03-10");
-        expect(datedWorkplace.endDate).toBe("2026-10-29");
-        expect(Workplaces.setDates(data, "wp-1", {
-            startDate: "2026-10-30",
-            endDate: "2026-10-29",
-        }).error).toContain("on or after");
-        expect(() => Workplaces.normalizeData({
-            ...sampleData(),
-            workplaces: [{ ...sampleData().workplaces[0], startDate: "2026-02-30", roles: [] }],
-        })).toThrow();
-    });
-
-    test("keeps a recovery copy of corrupt data", () => {
-        const store = new Map([[Workplaces.STORAGE_KEY, "{nope"]]);
-        const storage = {
-            getItem: (key) => store.get(key) ?? null,
-            setItem: (key, value) => store.set(key, value),
-            removeItem: (key) => store.delete(key),
-        };
-        const originalError = console.error;
-        const logged = [];
-        console.error = (...args) => logged.push(args);
-        let result;
-        try {
-            result = Workplaces.load(storage);
-        } finally {
-            console.error = originalError;
-        }
-        expect(logged.length).toBeGreaterThan(0);
-        expect(result.notice.length).toBeGreaterThan(0);
-        expect(result.data.workplaces).toEqual([]);
-        expect(result.data.setupDismissed).toBe(true);
-        expect(store.get(Workplaces.RECOVERY_KEY)).toBe("{nope");
-    });
-});
 
 describe("Workplace setup", () => {
     test("opens on first launch and Skip persists the dismissal", () => withApp({ workplaces: null }, async ({ win, element, savedWorkplaces }) => {
@@ -331,12 +57,41 @@ describe("Workplace setup", () => {
         expect(saved.workplaces[0].endDate).toBe("2026-10-29");
         expect(saved.workplaces[0].roles).toHaveLength(2);
         const shifts = savedShifts();
+        expect(win.eval("state.shifts === shiftRepository.store.getState().shifts")).toBe(true);
+        expect(win.eval("shiftRepository.store.getState().shifts[0].roleId")).toBe(shifts[0].roleId);
         expect(shifts[0].roleId).toBe(saved.workplaces[0].roles[0].id);
         expect(shifts[0].job).toBe("Server");
         expect(shifts[1].roleId).toBeUndefined();
         expect(localStorage.getItem(PRE_WORKPLACES_STORAGE_KEY)).toBe(original);
         expect(element("#workplace-setup-dialog").open).toBe(false);
         expect(element("#workplace-list").textContent).toContain("Bistro");
+    }));
+
+    test("keeps shifts unchanged and retains their backup when workplace linking cannot be saved", () => withApp({
+        workplaces: null,
+        shifts: [makeShift({ job: "Server", reports: [] })],
+        expectConsoleErrors: true,
+    }, (app) => {
+        const before = app.win.eval("shiftRepository.store.getState()");
+        const raw = localStorage.getItem("shift-ledger-shifts-v1");
+        const storage = app.win.Storage.prototype;
+        const original = storage.setItem;
+        storage.setItem = function failShiftWrite(key, value) {
+            if (key === "shift-ledger-shifts-v1") throw new Error("Storage unavailable");
+            return original.call(this, key, value);
+        };
+        try {
+            app.element("#setup-workplace-name").value = "Bistro";
+            app.element("#setup-roles .note-input").value = "Server";
+            app.fire(app.element("#workplace-setup-form"), "submit");
+            expect(localStorage.getItem("shift-ledger-shifts-v1")).toBe(raw);
+            expect(localStorage.getItem(PRE_WORKPLACES_STORAGE_KEY)).toBe(raw);
+            expect(app.win.eval("state.shifts[0].roleId")).toBeUndefined();
+            expect(app.win.eval("shiftRepository.store.getState()")).toBe(before);
+            expect(app.element("#form-status").textContent).toContain("left unchanged");
+        } finally {
+            storage.setItem = original;
+        }
     }));
 
     test("Enter adds a role row and Backspace on an empty row removes it", () => withApp({ workplaces: null }, ({ element, elements, fire, win }) => {
@@ -779,6 +534,17 @@ describe("Shift form workplace mode", () => {
         expect(element("#shift-role-hint").textContent).toContain("Filled");
     }));
 
+    test("preserves a custom worked period while filling other role defaults", () => withApp({ workplaces: sampleDataWithTemplate() }, ({ element, change, openView }) => {
+        openView("new-shift");
+        change("#shift-other-label", "Brunch");
+        change("#shift-clock-in", "17:00");
+        change("#shift-role", "r-1");
+        expect(element("#shift-other-label").value).toBe("Brunch");
+        expect(element("#shift-clock-in").value).toBe("17:00");
+        expect(element("#shift-clock-out").value).toBe("22:00");
+        expect(element("#shift-role-hint").textContent).toBe("Filled 4 empty fields from the Server template.");
+    }));
+
     test("saves a shift with workplace and role ids while keeping a job snapshot", () => withApp({ workplaces: sampleDataWithTemplate() }, ({ fillForm, submitForm, openView, savedShifts }) => {
         openView("new-shift");
         fillForm({
@@ -944,6 +710,26 @@ describe("Shift form workplace mode", () => {
         expect(savedShifts()[0].reports[0].noTips).toBe(false);
         expect(savedShifts()[0].reports[0].tipsPaidOut).toBe(2);
         expect(savedShifts()[0].reports[0].tipOutReceived).toBe(3);
+    }));
+
+    test("editing a linked shift retains its historical role name and unknown fields", () => withApp({
+        workplaces: sampleData(),
+        shifts: [makeShift({
+            id: 45,
+            workplaceId: "wp-1",
+            roleId: "r-1",
+            job: "Former role name",
+            extra: { source: "older version" },
+        })],
+    }, (harness) => {
+        harness.openView("previous-shifts");
+        harness.element('.shift-card[data-shift-id="45"] .edit-shift').click();
+        harness.submitForm();
+        const [saved] = harness.savedShifts();
+        expect(saved.job).toBe("Former role name");
+        expect(saved.workplaceId).toBe("wp-1");
+        expect(saved.roleId).toBe("r-1");
+        expect(saved.extra).toEqual({ source: "older version" });
     }));
 
     test("role settings save independent capabilities without removing templates", () => withApp({ workplaces: sampleDataWithTemplate() }, async ({ win, element, openView, fire, savedWorkplaces }) => {
@@ -1130,6 +916,7 @@ describe("Backup with workplaces", () => {
         win.Blob = class { constructor(parts) { exported = parts.join(""); } };
         win.URL.createObjectURL = () => "blob:test";
         win.URL.revokeObjectURL = () => {};
+        win.HTMLAnchorElement.prototype.click = () => {};
         openView("settings");
         element("#export-backup").click();
         const backup = JSON.parse(exported);

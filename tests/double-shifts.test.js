@@ -76,6 +76,31 @@ describe("Single-shift report coverage", () => {
         expect(app.savedShifts()[0].reports[0].foodSales).toBe(100);
     }));
 
+    test("replacing a strict whole report clears old coverage flags without losing amounts", () => withApp({
+        shifts: [makeShift({ reports: [
+            { id: "generic-1", label: "Whole", coverage: "whole", strictWhole: true, foodSales: 100 },
+            { id: "generic-2", label: "Later", coverage: "part", afterWhole: true, foodSales: 20 },
+        ] })],
+    }, (app) => {
+        app.openView("previous-shifts");
+        app.element(".edit-shift").click();
+        app.element("#add-flexible-report").click();
+        const report = app.element("#flexible-report-list").lastElementChild;
+        report.querySelector('[data-report-field="foodSales"]').value = "200";
+        report.querySelector("[data-report-next]").click();
+        const whole = report.querySelector('[data-report-scope] input[value="whole"]');
+        whole.checked = true;
+        app.fire(whole, "change");
+        report.querySelector("[data-scope-next]").click();
+        app.fire(app.element("#shift-form"), "submit");
+        const reports = app.savedShifts()[0].reports;
+        expect(reports.map((item) => item.coverage)).toEqual(["reference", "part", "whole"]);
+        expect(reports[0].strictWhole).toBeUndefined();
+        expect(reports[0].foodSales).toBe(100);
+        expect(reports[1].afterWhole).toBeUndefined();
+        expect(reports[1].foodSales).toBe(20);
+    }));
+
     const check = ({ fire }, box) => {
         box.checked = true;
         fire(box, "change");
@@ -294,6 +319,21 @@ describe("Legacy double-report migration", () => {
         expect(harness.savedShifts()[0].reports).toHaveLength(3);
     }));
 
+    test("editing a flexible report keeps absent, empty, and zero amounts distinct", () => withApp({
+        shifts: [makeShift({
+            id: 405,
+            reports: [{ id: "generic-1", label: "Dinner", coverage: "whole", foodSales: 0, ccTips: "" }],
+        })],
+    }, (harness) => {
+        harness.openView("previous-shifts");
+        harness.element('.shift-card[data-shift-id="405"] .edit-shift').click();
+        harness.submitForm();
+        const [report] = harness.savedShifts()[0].reports;
+        expect(report.foodSales).toBe(0);
+        expect(report.ccTips).toBe("");
+        expect(Object.hasOwn(report, "bawSales")).toBe(false);
+    }));
+
     test("imports legacy singles as whole reports without turning missing amounts into zero", () => withApp(async (harness) => {
         const legacy = makeShift({ id: 404, foodSales: 0 });
         delete legacy.bawSales;
@@ -326,8 +366,8 @@ describe("Legacy double-report migration", () => {
             return original.call(this, key, value);
         };
         try {
-            harness.win.eval("loadShifts()");
-            expect(harness.win.eval("shiftStorageWriteBlocked")).toBe(true);
+            harness.win.eval("shiftRepository.reload()");
+            expect(harness.win.eval("shiftRepository.writeBlocked")).toBe(true);
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
         } finally {
             storage.setItem = original;
@@ -418,6 +458,8 @@ describe("Legacy double-report migration", () => {
             expect(harness.element("#form-status").textContent).toContain("Saving is disabled");
             harness.saveShift();
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
+            expect(harness.element("#summary-total-shifts").textContent).toBe("1");
+            expect(harness.element("#shift-review").hidden).toBe(false);
         });
     });
 
@@ -426,7 +468,7 @@ describe("Legacy double-report migration", () => {
         const raw = JSON.stringify([makeShift({ mealPeriod: "Double", reports: { lunch: { foodSales: 7 } } })]);
         localStorage.setItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY, oldBackup);
         localStorage.setItem(SHIFT_STORAGE_KEY, raw);
-        harness.win.eval("loadShifts()");
+        harness.win.eval("shiftRepository.reload()");
         expect(localStorage.getItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY)).toBe(oldBackup);
         expect(localStorage.getItem(`${PRE_FLEXIBLE_REPORTS_STORAGE_KEY}-2`)).toBe(raw);
         expect(JSON.parse(localStorage.getItem(SHIFT_STORAGE_KEY))[0].reports[0].foodSales).toBe(7);
@@ -444,8 +486,8 @@ describe("Legacy double-report migration", () => {
             return original.call(this, key, value);
         };
         try {
-            harness.win.eval("loadShifts()");
-            expect(harness.win.eval("shiftStorageWriteBlocked")).toBe(true);
+            harness.win.eval("shiftRepository.reload()");
+            expect(harness.win.eval("shiftRepository.writeBlocked")).toBe(true);
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
             expect(localStorage.getItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY)).toBeNull();
         } finally {
@@ -465,8 +507,8 @@ describe("Legacy double-report migration", () => {
             return original.call(this, key, value);
         };
         try {
-            harness.win.eval("loadShifts()");
-            expect(harness.win.eval("shiftStorageWriteBlocked")).toBe(true);
+            harness.win.eval("shiftRepository.reload()");
+            expect(harness.win.eval("shiftRepository.writeBlocked")).toBe(true);
             expect(localStorage.getItem(SHIFT_STORAGE_KEY)).toBe(raw);
             expect(localStorage.getItem(PRE_FLEXIBLE_REPORTS_STORAGE_KEY)).toBe(raw);
         } finally {

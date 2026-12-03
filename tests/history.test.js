@@ -1,5 +1,5 @@
 import { describe, expect, test } from "./assert.js";
-import { makeShift, withApp } from "./app-harness.js";
+import { makeShift, SHIFT_STORAGE_KEY, withApp } from "./app-harness.js";
 
 const notesWithMarkup = '<img src=x onerror="alert(1)">';
 
@@ -28,6 +28,36 @@ describe("Dashboard summaries", () => {
 });
 
 describe("Previous shifts", () => {
+    test("keeps a shift visible when deleting it cannot be saved, then allows retry", () => withApp({
+        shifts: seededShifts(),
+        expectConsoleErrors: true,
+    }, (harness) => {
+        const before = harness.win.eval("shiftRepository.store.getState()");
+        harness.openView("previous-shifts");
+        harness.element(".shift-summary").click();
+        const storage = harness.win.Storage.prototype;
+        const original = storage.setItem;
+        storage.setItem = function failShiftWrite(key, value) {
+            if (key === SHIFT_STORAGE_KEY) throw new Error("Storage unavailable");
+            return original.call(this, key, value);
+        };
+        try {
+            harness.element(".shift-detail-dialog[open] .delete-shift").click();
+            expect(harness.savedShifts()).toHaveLength(2);
+            expect(harness.elements(".shift-summary")).toHaveLength(2);
+            expect(harness.element("#summary-total-shifts").textContent).toBe("2");
+            expect(harness.element(".shift-detail-dialog").open).toBe(true);
+            expect(harness.element("#form-status").textContent).toContain("Unable to save");
+            expect(harness.win.eval("shiftRepository.store.getState()")).toBe(before);
+        } finally {
+            storage.setItem = original;
+        }
+        harness.element(".shift-detail-dialog[open] .delete-shift").click();
+        expect(harness.savedShifts()).toHaveLength(1);
+        expect(harness.elements(".shift-summary")).toHaveLength(1);
+        expect(harness.win.eval("state.shifts === shiftRepository.store.getState().shifts")).toBe(true);
+    }));
+
     test("lists every saved shift with its summary metrics", () => withApp({ shifts: seededShifts() }, ({ element, elements, openView, style }) => {
         openView("previous-shifts");
         const serverCard = elements(".shift-card")
