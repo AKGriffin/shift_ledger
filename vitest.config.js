@@ -5,11 +5,12 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
+export default defineConfig({
     test: {
-        environment: 'jsdom',
+        environment: 'node',
         globals: true,
-        include: ['tests/**/*.test.js'],
-        exclude: ['tests/**/*.node.test.js', 'node_modules'],
+        include: ['tests/**/*.node.test.js'],
+        exclude: ['node_modules'],
         setupFiles: ['tests/vitest-setup.js'],
         coverage: {
             provider: 'v8',

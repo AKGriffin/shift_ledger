@@ -3163,15 +3163,6 @@ function formatPayPeriod(payPeriod) {
     return `Pay period: ${labels[payPeriod.type]}, starting ${formatDate(payPeriod.anchorDate)}`;
 }
 
-function formatDate(value) {
-    const [year, month, day] = value.split("-").map(Number);
-    const date = new Date(0);
-    date.setHours(0, 0, 0, 0);
-    date.setFullYear(year, month - 1, day);
-    return date
-        .toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
 function formatWorkplaceDates(workplace) {
     if (!workplace.startDate && !workplace.endDate) {
         return "Workplace dates: not set";
