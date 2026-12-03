@@ -23,14 +23,11 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
-          cache-dependency-path: 'shift_ledger/package-lock.json'
       
       - name: Install dependencies
-        working-directory: ./shift_ledger
         run: npm ci
       
-      - name: Run tests
-        working-directory: ./shift_ledger
+      - name: Run Node tests
         run: npm test
       
       - name: Deploy to GitHub Pages
