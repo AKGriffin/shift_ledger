@@ -33,16 +33,10 @@ jobs:
         working-directory: ./shift_ledger
         run: npm test
       
-      - name: Build with Vite
-        working-directory: ./shift_ledger
-        run: npm run build
-        env:
-          CI: true
-      
       - name: Deploy to GitHub Pages
         if: github.ref == 'refs/heads/production' || github.ref == 'refs/heads/main'
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./shift_ledger/dist
+          publish_dir: ./shift_ledger
           cname: false
