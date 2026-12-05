@@ -5,14 +5,21 @@ on:
     branches:
       - production
       - main
+  pull_request:
+    branches:
+      - production
+      - main
+
+permissions:
+  contents: read
 
 jobs:
-  test-and-build:
+  test:
     runs-on: ubuntu-latest
     
     strategy:
       matrix:
-        node-version: [18.x]
+        node-version: [24.x]
     
     steps:
       - name: Checkout code
@@ -29,11 +36,26 @@ jobs:
       
       - name: Run Node tests
         run: npm test
+
+  deploy:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/production' || github.ref == 'refs/heads/main')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Prepare static site
+        run: |
+          mkdir -p "$RUNNER_TEMP/shift-ledger-site"
+          cp -R index.html manifest.webmanifest sw.js assets "$RUNNER_TEMP/shift-ledger-site/"
       
       - name: Deploy to GitHub Pages
         if: github.ref == 'refs/heads/production' || github.ref == 'refs/heads/main'
         uses: peaceiris/actions-gh-pages@v3
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./shift_ledger
-          cname: false
+          publish_dir: ${{ runner.temp }}/shift-ledger-site
