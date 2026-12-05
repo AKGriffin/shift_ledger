@@ -1,0 +1,4569 @@
+const { STORAGE_KEY, hasUnsafeJsonNumbers } = window.ShiftLoading;
+const DASHBOARD_STATS = ["shifts", "hours", "sales", "tips"];
+const { toLocalDateString } = window.DashboardSummary;
+const { getAutoGratuity, getDurationMinutes, getFinancialBreakdown, getNetTips, getSalesTotal, hasSalesReport, hasTipReport, inferMissingReport } = window.ShiftMath;
+const { createShiftId, getNotes, normalizeImportedShift, dedupeShiftIds, capabilityForField, reportAmountFields, salesAmountFields, tipAmountFields } = window.ShiftNormalization;
+const { formatReportFieldName, getReportStatus, getShiftLabel, getWorkedPeriodLabels, isOvernightBreak, isOvernightShift } = window.ShiftPresentation;
+const CARD_BREAKDOWN_SELECTORS = {
+    foodSales: ".card-food-sales",
+    bawSales: ".card-baw-sales",
+    liquorSales: ".card-liquor-sales",
+    naBevSales: ".card-na-bev-sales",
+    additionalSales: ".card-additional-sales",
+    ccTips: ".card-cc-tips",
+    cashTips: ".card-cash-tips",
+    tipsPaidOut: ".card-tips-paid-out",
+    tipOutReceived: ".card-tip-out-received",
+};
+
+const ADD_WORKPLACE_OPTION = "__add_workplace__";
+const ADD_ROLE_OPTION = "__add_role__";
+const LEGACY_ROLE = "__legacy__";
+let loadNotice = "";
+let setupSaved = false;
+let setupFirstRun = false;
+let setupReturnToShift = false;
+
+const shiftStorage = new window.ShiftLocalStorageCore.LocalStorageBackend(localStorage);
+const shiftDraftRepository = window.ShiftDraftRepository.create({ storage: localStorage });
+const shiftRepository = window.ShiftRepository.create({
+    storage: localStorage,
+    shiftStorage,
+    normalizeShift: normalizeImportedShift,
+    dedupeShiftIds,
+});
+const workplaceShiftLinking = window.WorkplaceShiftLinking.create({
+    storage: localStorage,
+    shiftStorage,
+    shiftRepository,
+});
+loadNotice = shiftRepository.loadResult.notice;
+const settingsRepository = window.AppData.createSettingsRepository(localStorage);
+const workplaceRepository = window.AppData.createWorkplaceRepository(localStorage);
+const workplaceLoad = workplaceRepository.loadResult;
+
+const state = {
+    get shifts() {
+        return shiftRepository.shifts;
+    },
+    get workplaces() {
+        return workplaceRepository.data;
+    },
+    get settings() {
+        return settingsRepository.data;
+    },
+    editingShiftId: null,
+};
+if (workplaceLoad.notice) {
+    loadNotice = loadNotice ? `${loadNotice} ${workplaceLoad.notice}` : workplaceLoad.notice;
+}
+let formStatusTimeout = null;
+let formStatusExpiresAt = null;
+let shiftFormDirty = false;
+let shiftDraftSaved = false;
+const formHistory = window.ShiftFormHistory.create();
+let shiftFormProgress = { workplace: false, details: false };
+let entryMode = null;
+let shiftReviewing = false;
+let guidedStep = { element: null, index: 0 };
+let guidedNextAttempted = false;
+
+let shiftNavSwitching = false;
+let saveIncompleteRequested = false;
+let shiftDraftPromptOpen = false;
+let nextWorkedPeriodNumber = 2;
+let reportDialogState = { currentStep: 0, capabilities: null };
+
+const formStatus = document.getElementById("form-status");
+const appUpdates = window.AppUpdates.create({
+    hasUnsavedChanges: () => shiftFormDirty && !hasRecoverableShiftDraft(),
+    confirmReload: () => showConfirmDialog(
+        "Reload and discard changes?",
+        "Reload now and discard your unsaved shift changes?",
+        "Reload",
+    ),
+});
+const form = document.getElementById("shift-form");
+const formTitle = document.getElementById("form-title");
+const cancelFormButton = document.getElementById("cancel-form");
+const guidedCancelButton = document.getElementById("guided-cancel");
+const shiftList = document.getElementById("shift-list");
+const sortBySelect = document.getElementById("sort-by");
+const filterJobSelect = document.getElementById("filter-job");
+const filterWorkplaceSelect = document.getElementById("filter-workplace");
+const filterDateFrom = document.getElementById("filter-date-from");
+const filterDateTo = document.getElementById("filter-date-to");
+const filterIncompleteSelect = document.getElementById("filter-incomplete");
+const historyFilterDialog = document.getElementById("history-filter-dialog");
+const openHistoryFiltersButton = document.getElementById("open-history-filters");
+const activeFilterCount = document.getElementById("active-filter-count");
+const activeFiltersList = document.getElementById("active-filters");
+const clearFiltersButton = document.getElementById("clear-filters");
+const historyStatus = document.getElementById("history-status");
+const weekSummary = document.getElementById("week-summary");
+const monthSummary = document.getElementById("month-summary");
+const weekDateRange = document.getElementById("week-date-range");
+const monthDateRange = document.getElementById("month-date-range");
+const doubleReportTemplate = document.getElementById("double-report-template");
+const flexibleReportList = document.getElementById("flexible-report-list");
+const reportEditorSnapshots = new WeakMap();
+const workedPeriodList = document.getElementById("worked-period-list");
+const workedPeriodTemplate = workedPeriodList.firstElementChild.cloneNode(true);
+const reportPeriods = [
+    ["lunch", "Lunch", "lunch"],
+    ["dinner", "Dinner", "dinner"],
+    ["whole", "Whole", "whole"],
+];
+const EDIT_PHASE_INTRO = "Edit your shift below, then review it before saving.";
+const GUIDED_REPORT_KINDS = {
+    sales: { radioName: "guided-has-sales-report", checkboxId: "shift-no-sales-report" },
+    tips: { radioName: "guided-has-tips-report", checkboxId: "shift-no-tips-report" },
+};
+
+const fields = {
+    date: document.getElementById("shift-date"),
+    mealPeriod: document.getElementById("shift-meal-period"),
+    shiftLabel: document.getElementById("shift-other-label"),
+    workedPeriods: document.getElementById("shift-meal-period"),
+    job: document.getElementById("shift-job"),
+    workplace: document.getElementById("shift-workplace"),
+    role: document.getElementById("shift-role"),
+    salesReport: document.getElementById("shift-has-sales-report-yes"),
+    tipsReport: document.getElementById("shift-has-tips-report-yes"),
+    clockIn: document.getElementById("shift-clock-in"),
+    clockOut: document.getElementById("shift-clock-out"),
+    breakStart: document.getElementById("shift-break-start"),
+    breakEnd: document.getElementById("shift-break-end"),
+    hadBreak: document.getElementById("shift-had-break-yes"),
+    foodSales: document.getElementById("shift-food-sales"),
+    bawSales: document.getElementById("shift-baw-sales"),
+    liquorSales: document.getElementById("shift-liquor-sales"),
+    naSales: document.getElementById("shift-na-sales"),
+    additionalSales: document.getElementById("shift-additional-sales"),
+    ccTips: document.getElementById("shift-cc-tips"),
+    cashTips: document.getElementById("shift-cash-tips"),
+    autoGratuity: document.getElementById("shift-auto-gratuity"),
+    tipOutPaid: document.getElementById("shift-tip-out-paid"),
+    tipOutReceived: document.getElementById("shift-tip-out-received"),
+};
+const appNavigation = window.AppNavigation.create({
+    beforeShow: (previousView, viewName) => {
+        if (previousView !== null && previousView !== viewName) {
+            setStatus("");
+        }
+    },
+    onViewSelected: (_previousView, viewName) => {
+        if (historyFilterDialog.open && viewName !== "previous-shifts") {
+            closeHistoryFilterDialog(false);
+        }
+    },
+    onShiftViewEntered: () => {
+        notesList.querySelectorAll(".note-input").forEach(autosizeNote);
+    },
+    onNewShiftEntered: () => {
+        if (state.editingShiftId === null) {
+            if (!entryMode) {
+                setEntryMode("guided");
+            }
+            promptToResumeShiftDraft();
+        }
+    },
+    onShiftEntryBack: handleShiftEntryBack,
+});
+
+const notesList = document.getElementById("notes-list");
+const addNoteButton = document.getElementById("add-note");
+
+const statEls = {
+    totalShifts: document.getElementById("summary-total-shifts"),
+    totalHours: document.getElementById("summary-total-hours"),
+    totalSales: document.getElementById("summary-total-sales"),
+    totalTips: document.getElementById("summary-total-tips"),
+};
+
+const recentShiftsEl = document.getElementById("recent-shifts");
+const template = document.getElementById("shift-card-template");
+const styleSetting = document.getElementById("setting-style");
+const modeSetting = document.getElementById("setting-mode");
+const weekStartSetting = document.getElementById("setting-week-start");
+const zeroDetailsSetting = document.getElementById("setting-zero-details");
+const currencySetting = document.getElementById("setting-currency");
+const dashboardCustomizeDialog = document.getElementById("dashboard-customize-dialog");
+
+// Dashboard Coordinator instance with callbacks for rendering
+const dashboardCoordinator = window.DashboardCoordinator.create({
+    getSettings: () => state.settings,
+    getShifts: () => state.shifts,
+    onDashboardUpdate: (data) => {
+        const { totals, recent } = data;
+        statEls.totalShifts.textContent = String(totals.shifts);
+        statEls.totalHours.textContent = formatDuration(totals.hours);
+        statEls.totalSales.textContent = formatCurrency(totals.sales);
+        statEls.totalTips.textContent = formatCurrency(totals.tips);
+
+        if (recent.length === 0) {
+            recentShiftsEl.replaceChildren(createEmptyState("No shifts logged yet. Add your first shift to get started."));
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        recent.forEach((shift) => {
+            const item = document.createElement("div");
+            item.className = "recent-item";
+
+            const details = document.createElement("div");
+            const date = document.createElement("strong");
+            date.textContent = formatDate(shift.date);
+            const description = document.createElement("span");
+            description.textContent = `${shift.job} · ${getShiftLabel(shift)}${getRecentReportNote(shift)}`;
+            details.append(date, description);
+
+            const metrics = document.createElement("div");
+            metrics.className = "recent-metrics";
+            metrics.hidden = !state.settings.dashboard.stats.sales && !state.settings.dashboard.stats.tips;
+            [
+                ["sales", "Sales", getSalesTotal(shift)],
+                ["tips", "Net tips", getNetTips(shift)],
+            ].filter(([key]) => state.settings.dashboard.stats[key]).forEach(([key, label, amount]) => {
+                const metric = document.createElement("div");
+                metric.className = "recent-metric";
+                const metricLabel = document.createElement("small");
+                metricLabel.textContent = label;
+                const metricValue = document.createElement("strong");
+                metricValue.textContent = formatReportAmount(shift, amount, key);
+                metric.append(metricLabel, metricValue);
+                metrics.appendChild(metric);
+            });
+
+            item.append(details, metrics);
+            fragment.appendChild(item);
+        });
+        recentShiftsEl.replaceChildren(fragment);
+    },
+    onPeriodUpdate: (data) => {
+        const { week, month } = data;
+        const weekLabel = week.label;
+        weekDateRange.closest(".period-card").querySelector(".eyebrow").textContent = weekLabel;
+        weekDateRange.textContent = `${formatDate(week.from)} – ${formatDate(week.to)}`;
+        monthDateRange.textContent = `${formatDate(month.from)} – ${formatDate(month.to)}`;
+        renderPeriodSummary(weekSummary, week);
+        renderPeriodSummary(monthSummary, month);
+    },
+    onPreferencesApplied: (prefs) => {
+        document.querySelectorAll("[data-dashboard-section]").forEach((section) => {
+            const hasMetrics = section.dataset.dashboardSection === "totals"
+                || section.dataset.dashboardSection === "periods";
+            section.hidden = !prefs.visibleSections[section.dataset.dashboardSection];
+        });
+        document.querySelectorAll("[data-dashboard-stat]").forEach((stat) => {
+            stat.hidden = !prefs.visibleStats[stat.dataset.dashboardStat];
+        });
+    },
+});
+const workplaceList = document.getElementById("workplace-list");
+const workplaceEmpty = document.getElementById("workplace-empty");
+const nameDialog = document.getElementById("name-dialog");
+const nameForm = document.getElementById("name-form");
+const nameInput = document.getElementById("name-input");
+const nameError = document.getElementById("name-input-error");
+const setupDialog = document.getElementById("workplace-setup-dialog");
+const setupForm = document.getElementById("workplace-setup-form");
+const setupWorkplaceName = document.getElementById("setup-workplace-name");
+const setupPayPeriodType = document.getElementById("setup-pay-period-type");
+const setupPayPeriodAnchor = document.getElementById("setup-pay-period-anchor");
+const setupPayPeriodStartDay = document.getElementById("setup-pay-period-start-day");
+const setupPayPeriodStartDayField = document.getElementById("setup-pay-period-start-day-field");
+const setupPayPeriodAnchorField = document.getElementById("setup-pay-period-anchor-field");
+const setupPayPeriodError = document.getElementById("setup-pay-period-error");
+const setupWorkplaceStartDate = document.getElementById("setup-workplace-start-date");
+const setupWorkplaceEndDate = document.getElementById("setup-workplace-end-date");
+const setupWorkplaceDatesError = document.getElementById("setup-workplace-dates-error");
+const setupRoles = document.getElementById("setup-roles");
+const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+
+// 100dvh can be measured too tall right after a PWA refresh, so size from the real inner height.
+function syncAppHeight() {
+    document.documentElement.style.setProperty("--app-height", `${window.innerHeight}px`);
+}
+syncAppHeight();
+["resize", "orientationchange", "pageshow", "load"].forEach((eventName) => {
+    window.addEventListener(eventName, syncAppHeight);
+});
+document.getElementById("add-worked-period").addEventListener("click", () => {
+    addWorkedPeriod();
+    markShiftFormDirty();
+    recordFormHistory();
+    saveShiftDraft();
+    updateValidationErrors();
+});
+workedPeriodList.addEventListener("click", (event) => {
+    if (!event.target.matches("[data-remove-worked-period]")) return;
+    const row = event.target.closest("[data-worked-period-id]");
+    const rows = [...workedPeriodList.children];
+    if (rows.length === 1) {
+        row.querySelector("input").value = "";
+        delete row.querySelector("input").dataset.legacyValue;
+    } else {
+        row.remove();
+    }
+    fields.mealPeriod.value = "";
+    updateWorkedPeriodFields();
+    markShiftFormDirty();
+    recordFormHistory();
+    saveShiftDraft();
+    updateValidationErrors();
+});
+workedPeriodList.addEventListener("input", (event) => {
+    if (event.target.matches("[data-worked-period]")) {
+        delete event.target.dataset.legacyValue;
+        markShiftFormDirty();
+        saveShiftDraft();
+        updateValidationErrors();
+    }
+});
+window.visualViewport?.addEventListener("resize", syncAppHeight);
+[100, 400, 1000].forEach((delay) => window.setTimeout(syncAppHeight, delay));
+
+// Keep the focused field visible once the on-screen keyboard has finished opening.
+function keepFocusedFieldVisible() {
+    const field = document.activeElement;
+    if (field?.matches?.("input, select, textarea") && document.body.classList.contains("is-entering-shift")) {
+        field.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+}
+document.addEventListener("focusin", () => window.setTimeout(keepFocusedFieldVisible, 300));
+window.visualViewport?.addEventListener("resize", keepFocusedFieldVisible);
+
+document.getElementById("edit-history-message").addEventListener("click", (event) => {
+    event.currentTarget.textContent = "";
+});
+
+document.getElementById("dismiss-form-errors").addEventListener("click", () => {
+    document.getElementById("form-errors").hidden = true;
+});
+
+function showConfirmDialog(title, message, okLabel = "OK", isDangerous = false) {
+    return new Promise((resolve) => {
+        const confirmDialog = document.getElementById("confirm-dialog");
+        const confirmTitle = document.getElementById("confirm-title");
+        const confirmMessage = document.getElementById("confirm-message");
+        const confirmOkButton = document.getElementById("confirm-ok");
+        const confirmCancelButton = document.getElementById("confirm-cancel");
+
+        confirmTitle.textContent = title;
+        confirmMessage.textContent = message;
+        confirmOkButton.textContent = okLabel;
+
+        confirmOkButton.className = isDangerous ? "danger-button" : "primary-button";
+
+        const handleOk = () => {
+            confirmDialog.close();
+            cleanup();
+            resolve(true);
+        };
+
+        const handleCancel = () => {
+            confirmDialog.close();
+            cleanup();
+            resolve(false);
+        };
+
+        const cleanup = () => {
+            confirmOkButton.removeEventListener("click", handleOk);
+            confirmCancelButton.removeEventListener("click", handleCancel);
+            confirmDialog.removeEventListener("close", handleCancel);
+        };
+
+        confirmOkButton.addEventListener("click", handleOk);
+        confirmCancelButton.addEventListener("click", handleCancel);
+        confirmDialog.addEventListener("close", handleCancel, { once: true });
+
+        confirmDialog.showModal();
+        confirmOkButton.focus();
+    });
+}
+
+function bindEvents() {
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && formStatusTimeout !== null && Date.now() >= formStatusExpiresAt) {
+            setStatus("");
+        }
+    });
+
+    appNavigation.bind();
+    form.addEventListener("submit", handleFormSubmit);
+    form.addEventListener("input", (event) => {
+        if (event.target.matches("[data-worked-period]")) {
+            fields.mealPeriod.value = "";
+        }
+    });
+    form.addEventListener("input", markShiftFormDirty);
+    form.addEventListener("change", markShiftFormDirty);
+    form.addEventListener("input", updateShiftFormProgression);
+    form.addEventListener("change", updateShiftFormProgression);
+    document.getElementById("guided-back").addEventListener("click", () => moveGuidedStep(-1));
+    document.getElementById("guided-next").addEventListener("click", () => moveGuidedStep(1));
+    cancelFormButton.addEventListener("click", cancelShiftEntry);
+    document.getElementById("cancel-review").addEventListener("click", cancelShiftEntry);
+    document.getElementById("edit-shift").addEventListener("click", editShiftFromReview);
+    document.getElementById("review-report-breakdown").addEventListener("click", (event) => {
+        const button = event.target.closest("[data-review-report]");
+        if (!button) return;
+        editShiftFromReview();
+        if (entryMode === "guided") {
+            guidedStep = { element: null, index: getGuidedSteps().length, review: true };
+            updateShiftFormProgression();
+        }
+        const node = [...flexibleReportList.children].find((item) => item.dataset.reportPeriod === button.dataset.reviewReport);
+        if (node) openReportEditor(node, false);
+    });
+    document.getElementById("save-incomplete-shift").addEventListener("click", () => {
+        saveIncompleteRequested = true;
+        form.dispatchEvent(new Event("submit"));
+    });
+    guidedCancelButton.addEventListener("click", cancelShiftEntry);
+    const shiftDraftDialog = document.getElementById("shift-draft-dialog");
+    document.getElementById("resume-shift-draft").addEventListener("click", resumeShiftDraft);
+    document.getElementById("discard-shift-draft").addEventListener("click", discardShiftDraft);
+    document.getElementById("dismiss-shift-draft").addEventListener("click", dismissShiftDraft);
+    shiftDraftDialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        dismissShiftDraft();
+    });
+    form.addEventListener("change", (event) => {
+        if (![fields.workplace, fields.role, fields.job].includes(event.target)) {
+            updateValidationErrors();
+        }
+        if (event.target.matches('input[name="guided-had-break"]')) {
+            handleGuidedBreakAnswer();
+            updateGuidedBreakQuestion();
+            updateValidationErrors();
+        }
+        if (getGuidedReportKind(event.target)) {
+            handleGuidedSalesReportChange(event.target);
+        }
+    });
+    form.addEventListener("change", maybeAutoAdvanceGuidedStep);
+    form.addEventListener("change", recordFormHistory);
+    form.addEventListener("input", saveShiftDraft);
+    form.addEventListener("change", saveShiftDraft);
+    document.getElementById("undo-edit").addEventListener("click", () => stepFormHistory(-1));
+    document.getElementById("redo-edit").addEventListener("click", () => stepFormHistory(1));
+    document.addEventListener("keydown", handleFormHistoryKeydown);
+    appUpdates.bind();
+    fields.mealPeriod.addEventListener("change", updateMealPeriodFields);
+    fields.mealPeriod.addEventListener("change", handleLegacyMealPeriodChange);
+    document.getElementById("shift-no-sales-report").addEventListener("change", updateMealPeriodFields);
+    document.getElementById("shift-no-tips-report").addEventListener("change", updateMealPeriodFields);
+    document.getElementById("template-use-times").addEventListener("change", updateTemplateDefaultFields);
+    document.getElementById("template-use-break").addEventListener("change", updateTemplateDefaultFields);
+    // Note: add-flexible-report listener is now defined in the new report dialog setup below
+    flexibleReportList.addEventListener("click", (event) => {
+        if (!event.target.matches("[data-remove-report]")) return;
+        event.target.closest("[data-report-period]").remove();
+        updateFlexibleReportNames();
+        updateFlexibleReportSummary();
+        markShiftFormDirty();
+        recordFormHistory();
+        saveShiftDraft();
+        document.getElementById("add-flexible-report").disabled = false;
+    });
+    flexibleReportList.addEventListener("click", handleReportEditorClick);
+    flexibleReportList.addEventListener("input", updateFlexibleReportSummary);
+    flexibleReportList.addEventListener("change", handleReportEditorChange);
+    flexibleReportList.addEventListener("change", () => {
+        updateFlexibleReportInputs();
+        updateFlexibleReportSummary();
+    });
+    form.addEventListener("focusin", selectNumberOnFocus);
+    form.addEventListener("mouseup", (event) => {
+        if (event.target.type === "number" && event.target.dataset.selectedOnFocus) {
+            event.preventDefault();
+            delete event.target.dataset.selectedOnFocus;
+        }
+    });
+    addNoteButton.addEventListener("click", handleAddNote);
+    notesList.addEventListener("click", handleNoteRemove);
+    notesList.addEventListener("input", (event) => autosizeNote(event.target));
+    notesList.addEventListener("keydown", handleNoteKeydown);
+    sortBySelect.addEventListener("change", renderPreviousShifts);
+    filterJobSelect.addEventListener("change", renderPreviousShifts);
+    filterWorkplaceSelect.addEventListener("change", renderPreviousShifts);
+    filterDateFrom.addEventListener("change", renderPreviousShifts);
+    filterDateTo.addEventListener("change", renderPreviousShifts);
+    filterIncompleteSelect.addEventListener("change", renderPreviousShifts);
+    openHistoryFiltersButton.addEventListener("click", () => {
+        if (!historyFilterDialog.open) {
+            historyFilterDialog.showModal();
+        }
+        openHistoryFiltersButton.setAttribute("aria-expanded", "true");
+    });
+    historyFilterDialog.addEventListener("close", () => {
+        openHistoryFiltersButton.setAttribute("aria-expanded", "false");
+        if (appNavigation.currentView === "previous-shifts") {
+            openHistoryFiltersButton.focus();
+        }
+    });
+    historyFilterDialog.addEventListener("cancel", () => openHistoryFiltersButton.setAttribute("aria-expanded", "false"));
+    document.getElementById("close-history-filters").addEventListener("click", closeHistoryFilterDialog);
+    document.getElementById("done-history-filters").addEventListener("click", closeHistoryFilterDialog);
+    historyFilterDialog.addEventListener("click", (event) => {
+        if (event.target === historyFilterDialog) {
+            closeHistoryFilterDialog();
+        }
+    });
+    clearFiltersButton.addEventListener("click", clearHistoryFilters);
+    document.getElementById("export-csv").addEventListener("click", exportShiftsCsv);
+    shiftList.addEventListener("click", handleListAction);
+    shiftList.addEventListener("click", (event) => {
+        if (event.target.classList.contains("shift-detail-dialog")) {
+            event.target.close();
+        }
+    });
+    shiftList.addEventListener("close", (event) => {
+        if (shiftNavSwitching || !event.target.classList?.contains("shift-detail-dialog")) {
+            return;
+        }
+        if (shiftList.querySelector(".shift-detail-dialog[open]")) {
+            return;
+        }
+        const summary = event.target.parentElement.querySelector(".shift-summary");
+        summary.scrollIntoView({ block: "nearest" });
+        summary.focus({ preventScroll: true });
+    }, true);
+    shiftList.addEventListener("keydown", (event) => {
+        if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+            || event.target.closest("input, select, textarea")) {
+            return;
+        }
+        const dialog = shiftList.querySelector(".shift-detail-dialog[open]");
+        if (dialog) {
+            event.preventDefault();
+            stepShiftDetail(dialog, event.key === "ArrowLeft" ? -1 : 1);
+        }
+    });
+    styleSetting.addEventListener("change", () => updateSetting("visualStyle", styleSetting.value));
+    modeSetting.addEventListener("change", () => updateSetting("colorMode", modeSetting.value));
+    weekStartSetting.addEventListener("change", () => updateSetting("weekStartsOn", weekStartSetting.value));
+    currencySetting.addEventListener("change", () => updateSetting("currency", currencySetting.value));
+    zeroDetailsSetting.addEventListener("change", () => updateSetting("zeroDetails", zeroDetailsSetting.value));
+    document.getElementById("open-dashboard-customize").addEventListener("click", () => {
+        dashboardCustomizeDialog.showModal();
+    });
+    document.getElementById("close-dashboard-customize").addEventListener("click", () => {
+        dashboardCustomizeDialog.close();
+    });
+    document.getElementById("done-dashboard-customize").addEventListener("click", () => {
+        dashboardCustomizeDialog.close();
+    });
+    document.querySelectorAll("[data-dashboard-option]").forEach((option) => {
+        option.addEventListener("change", () => updateDashboardPreference(
+            option.dataset.dashboardOption,
+            option.dataset.dashboardKey,
+            option.checked
+        ));
+    });
+    document.getElementById("export-backup").addEventListener("click", exportBackup);
+    document.getElementById("import-backup").addEventListener("click", () => {
+        document.getElementById("backup-file").click();
+    });
+    document.getElementById("backup-file").addEventListener("change", importBackup);
+    document.getElementById("clear-all-data").addEventListener("click", clearAllShifts);
+    document.getElementById("add-workplace").addEventListener("click", () => openWorkplaceSetup());
+    fields.workplace.addEventListener("change", handleWorkplaceFieldChange);
+    fields.role.addEventListener("change", handleRoleFieldChange);
+    fields.job.addEventListener("change", handleLegacyJobFieldChange);
+    const payPeriodType = document.getElementById("pay-period-type");
+    const payPeriodStartDay = document.getElementById("pay-period-start-day");
+    const payPeriodAnchor = document.getElementById("pay-period-anchor");
+    const payPeriodError = document.getElementById("pay-period-error");
+    const clearPayPeriodError = () => {
+        showDialogError(payPeriodError, "");
+        [payPeriodType, payPeriodStartDay, payPeriodAnchor].forEach((input) => input.removeAttribute("aria-invalid"));
+    };
+    payPeriodType.addEventListener("change", () => {
+        updatePayPeriodFields();
+        clearPayPeriodError();
+    });
+    payPeriodStartDay.addEventListener("change", clearPayPeriodError);
+    payPeriodAnchor.addEventListener("input", clearPayPeriodError);
+    setupPayPeriodType.addEventListener("change", () => {
+        updateSetupPayPeriodFields();
+        showFieldError(setupPayPeriodType, setupPayPeriodError, "");
+        setupPayPeriodAnchor.removeAttribute("aria-invalid");
+    });
+    setupPayPeriodStartDay.addEventListener("change", () => {
+        showFieldError(setupPayPeriodType, setupPayPeriodError, "");
+        setupPayPeriodAnchor.removeAttribute("aria-invalid");
+    });
+    setupPayPeriodAnchor.addEventListener("input", () => {
+        showFieldError(setupPayPeriodType, setupPayPeriodError, "");
+        setupPayPeriodAnchor.removeAttribute("aria-invalid");
+    });
+    [setupWorkplaceStartDate, setupWorkplaceEndDate].forEach((input) => {
+        input.addEventListener("input", () => {
+            showDialogError(setupWorkplaceDatesError, "");
+            setupWorkplaceStartDate.removeAttribute("aria-invalid");
+            setupWorkplaceEndDate.removeAttribute("aria-invalid");
+        });
+    });
+    [document.getElementById("workplace-start-date"), document.getElementById("workplace-end-date")]
+        .forEach((input) => input.addEventListener("input", () => {
+            showDialogError(document.getElementById("workplace-dates-error"), "");
+            document.getElementById("workplace-start-date").removeAttribute("aria-invalid");
+            document.getElementById("workplace-end-date").removeAttribute("aria-invalid");
+        }));
+    document.getElementById("open-workplace-setup").addEventListener("click", openWorkplaceSetup);
+    workplaceList.addEventListener("click", handleWorkplaceAction);
+    setupForm.addEventListener("submit", handleSetupSubmit);
+    wireRoleList(setupRoles, document.getElementById("add-setup-role"));
+    wireRoleList(document.getElementById("add-roles-list"), document.getElementById("add-roles-more"));
+    document.getElementById("skip-workplace-setup").addEventListener("click", () => setupDialog.close());
+    setupDialog.addEventListener("close", handleSetupClose);
+    systemTheme.addEventListener("change", () => {
+        if (state.settings.colorMode === "system") {
+            applyTheme();
+        }
+    });
+
+    // Report dialog event listeners
+    const addReportDialog = document.getElementById("add-report-dialog");
+    const addReportForm = document.getElementById("add-report-form");
+    const addReportLabel = document.getElementById("add-report-label");
+    const addReportPresets = document.getElementById("add-report-presets");
+    const addReportNoSales = document.getElementById("add-report-no-sales");
+    const addReportNoTips = document.getElementById("add-report-no-tips");
+    const addReportBack = document.getElementById("add-report-back");
+    const addReportCancel = document.getElementById("add-report-cancel");
+    const addReportNext = document.getElementById("add-report-next");
+    const addReportSubmit = document.getElementById("add-report-submit");
+
+    // Report label presets
+    addReportPresets.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-preset]");
+        if (!button) return;
+        addReportLabel.value = button.dataset.preset;
+        saveShiftDraft();
+    });
+
+    // Report "No" checkbox handlers
+    addReportNoSales.addEventListener("change", (event) => {
+        const fieldsDiv = document.getElementById("add-report-sales-fields");
+        fieldsDiv.classList.toggle("disabled", event.target.checked);
+        [...fieldsDiv.querySelectorAll("input[type='number']")].forEach(input => {
+            input.disabled = event.target.checked;
+        });
+        reportDialogShowStep(reportDialogState.currentStep);
+    });
+
+    addReportNoTips.addEventListener("change", (event) => {
+        const fieldsDiv = document.getElementById("add-report-tips-fields");
+        fieldsDiv.classList.toggle("disabled", event.target.checked);
+        [...fieldsDiv.querySelectorAll("input[type='number']")].forEach(input => {
+            input.disabled = event.target.checked;
+        });
+        reportDialogShowStep(reportDialogState.currentStep);
+    });
+
+    // Dialog navigation
+    addReportBack.addEventListener("click", () => reportDialogPreviousStep());
+    addReportCancel.addEventListener("click", () => addReportDialog.close());
+    document.getElementById("close-add-report-dialog").addEventListener("click", () => addReportDialog.close());
+    addReportNext.addEventListener("click", () => reportDialogNextStep());
+    addReportForm.addEventListener("input", saveShiftDraft);
+    addReportForm.addEventListener("change", saveShiftDraft);
+    addReportDialog.addEventListener("close", saveShiftDraft);
+    addReportForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        reportDialogAddReport();
+    });
+
+    document.getElementById("add-flexible-report").addEventListener("click", (event) => {
+        event.preventDefault();
+        if (entryMode === "guided" && !getEditingShift() && !guidedStep.review) {
+            openAddReportDialog();
+        } else {
+            const node = addFlexibleReport();
+            openReportEditor(node, true);
+            updateMealPeriodFields();
+            updateFlexibleReportSummary();
+            markShiftFormDirty();
+            recordFormHistory();
+            saveShiftDraft();
+        }
+    });
+
+    document.getElementById("review-add-report").addEventListener("click", (event) => {
+        event.preventDefault();
+        editShiftFromReview();
+        if (entryMode === "guided") {
+            guidedStep = { element: null, index: getGuidedSteps().length, review: true };
+            updateShiftFormProgression();
+        }
+        const node = addFlexibleReport();
+        openReportEditor(node, true);
+        updateMealPeriodFields();
+        updateFlexibleReportSummary();
+        markShiftFormDirty();
+        recordFormHistory();
+        saveShiftDraft();
+    });
+}
+
+function openAddReportDialog() {
+    const addReportDialog = document.getElementById("add-report-dialog");
+    reportDialogState.currentStep = 0;
+    reportDialogState.capabilities = getActiveShiftCapabilities();
+    resetReportDialog();
+    addReportDialog.showModal();
+    reportDialogShowStep(0);
+    markShiftFormDirty();
+    saveShiftDraft();
+}
+
+function getActiveShiftCapabilities() {
+    return selectedRoleCapabilities();
+}
+
+function resetReportDialog() {
+    const addReportForm = document.getElementById("add-report-form");
+    addReportForm.reset();
+    document.getElementById("add-report-label").value = "";
+    document.getElementById("add-report-coverage").value = "whole";
+    document.getElementById("add-report-no-sales").checked = false;
+    document.getElementById("add-report-no-tips").checked = false;
+    
+    // Reset field visibility and states
+    const salesFields = document.getElementById("add-report-sales-fields");
+    const tipsFields = document.getElementById("add-report-tips-fields");
+    salesFields.classList.remove("disabled");
+    tipsFields.classList.remove("disabled");
+    [...salesFields.querySelectorAll("input[type='number']")].forEach(input => input.disabled = false);
+    [...tipsFields.querySelectorAll("input[type='number']")].forEach(input => input.disabled = false);
+}
+
+function getReportDialogSteps() {
+    const prompts = {
+        label: "What would you like to call this report?",
+        coverage: "How should we count this report?",
+        "sales-availability": "Do you have sales numbers for this report?",
+        "tips-availability": "Do you have tips numbers for this report?",
+    };
+    return window.ShiftReportSteps.getSteps({
+        capabilities: reportDialogState.capabilities,
+        noSales: document.getElementById("add-report-no-sales").checked,
+        noTips: document.getElementById("add-report-no-tips").checked,
+    }).map(({ field, kind }) => {
+        const selector = `#add-report-${field}`;
+        let prompt = prompts[kind];
+        if (kind === "sales-amount" || kind === "tips-amount") {
+            const label = document.querySelector(selector).closest("label").querySelector("span").textContent.toLowerCase();
+            prompt = kind === "sales-amount" ? `What are the ${label} sales?` : `What is the ${label} amount?`;
+        }
+        return { selector, prompt };
+    });
+}
+
+function reportDialogShowStep(stepIndex) {
+    const addReportBack = document.getElementById("add-report-back");
+    const addReportNext = document.getElementById("add-report-next");
+    const addReportSubmit = document.getElementById("add-report-submit");
+    const steps = getReportDialogSteps();
+    
+    const current = steps[stepIndex];
+    document.querySelectorAll(".add-report-step").forEach((step) => { step.hidden = true; });
+    document.querySelectorAll("#add-report-dialog-steps .field, #add-report-dialog-steps .report-toggle, #add-report-dialog-steps .field-hint").forEach((item) => { item.hidden = true; });
+    const control = document.querySelector(current.selector);
+    control.closest(".add-report-step").hidden = false;
+    control.closest(".field, .report-toggle").hidden = false;
+    if (control.type === "checkbox") {
+        document.getElementById(control.getAttribute("aria-describedby")).hidden = false;
+    }
+    document.getElementById("add-report-presets").parentElement.hidden = current.selector !== "#add-report-label";
+    
+    // Update buttons
+    addReportBack.hidden = stepIndex === 0;
+    const isLastStep = stepIndex === steps.length - 1;
+    addReportNext.hidden = isLastStep;
+    addReportSubmit.hidden = !isLastStep;
+    
+    document.getElementById("add-report-dialog-title").textContent = current.prompt;
+    document.getElementById("add-report-dialog-hint").textContent = `Report step ${stepIndex + 1} of ${steps.length}`;
+    control.focus({ preventScroll: true });
+}
+
+function reportDialogNextStep() {
+    const steps = getReportDialogSteps();
+    if (reportDialogState.currentStep < steps.length - 1) {
+        reportDialogState.currentStep++;
+        reportDialogShowStep(reportDialogState.currentStep);
+        saveShiftDraft();
+    }
+}
+
+function reportDialogPreviousStep() {
+    if (reportDialogState.currentStep > 0) {
+        reportDialogState.currentStep--;
+        reportDialogShowStep(reportDialogState.currentStep);
+        saveShiftDraft();
+    }
+}
+
+function reportDialogAddReport() {
+    const node = addFlexibleReport();
+    const controls = {
+        label: "label", bawSales: "baw-sales", foodSales: "food-sales",
+        liquorSales: "liquor-sales", naBevSales: "na-sales", additionalSales: "additional-sales",
+        ccTips: "cc-tips", cashTips: "cash-tips", autoGratuity: "auto-gratuity",
+        tipsPaidOut: "tips-paid-out", tipOutReceived: "tip-out-received",
+    };
+    Object.entries(controls).forEach(([field, id]) => {
+        if (field === "label" || capabilityForField(field, reportDialogState.capabilities)) {
+            node.querySelector(`[data-report-field="${field}"]`).value = document.getElementById(`add-report-${id}`).value;
+        }
+    });
+    const coverage = document.getElementById("add-report-coverage").value;
+    node.querySelector('[data-report-field="noSales"]').checked = document.getElementById("add-report-no-sales").checked;
+    node.querySelector('[data-report-field="noTips"]').checked = document.getElementById("add-report-no-tips").checked;
+    applyReportCoverage(node, coverage);
+
+    updateMealPeriodFields();
+    updateFlexibleReportSummary();
+    markShiftFormDirty();
+    recordFormHistory();
+    document.getElementById("add-report-dialog").close();
+    saveShiftDraft();
+    document.getElementById("add-flexible-report").focus();
+}
+
+// Back gesture or button inside new-shift entry: go back one stage, never silently discard.
+function handleShiftEntryBack({ stay, leave }) {
+    const editing = Boolean(getEditingShift());
+    const chosen = editing ? "manual" : entryMode;
+
+    if (shiftReviewing) {
+        editShiftFromReview();
+        stay();
+        return;
+    }
+    if (chosen === "guided" && !guidedStep.review) {
+        moveGuidedStep(-1);
+        stay();
+        return;
+    }
+    if (chosen && shiftFormDirty) {
+        showConfirmDialog(
+            "Cancel this shift?",
+            "Your entries will be discarded.",
+            "Cancel"
+        ).then((confirmed) => {
+            if (confirmed) {
+                if (!editing && !clearShiftDraft()) {
+                    stay();
+                    return;
+                }
+                resetForm();
+                leave();
+            }
+        });
+        return;
+    }
+    resetForm();
+    leave();
+}
+
+function closeHistoryFilterDialog(restoreFocus = true) {
+    if (historyFilterDialog.open) {
+        historyFilterDialog.close();
+    }
+    openHistoryFiltersButton.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+        openHistoryFiltersButton.focus();
+    }
+}
+
+function initializeSettings() {
+    styleSetting.value = state.settings.visualStyle;
+    modeSetting.value = state.settings.colorMode;
+    weekStartSetting.value = state.settings.weekStartsOn;
+    currencySetting.value = state.settings.currency;
+    zeroDetailsSetting.value = state.settings.zeroDetails;
+    document.getElementById("current-app-version").textContent = window.SHIFT_LEDGER_VERSION;
+    syncDashboardOptionControls();
+    applyTheme();
+}
+
+function syncDashboardOptionControls() {
+    document.querySelectorAll("[data-dashboard-option]").forEach((option) => {
+        const group = option.dataset.dashboardOption === "section" ? "sections" : "stats";
+        option.checked = state.settings.dashboard[group][option.dataset.dashboardKey];
+    });
+}
+
+function updateDashboardPreference(groupName, key, value) {
+    const group = groupName === "section" ? "sections" : "stats";
+    const next = {
+        ...state.settings,
+        dashboard: {
+            ...state.settings.dashboard,
+            [group]: { ...state.settings.dashboard[group], [key]: value },
+        },
+    };
+
+    try {
+        settingsRepository.save(next);
+    } catch (error) {
+        syncDashboardOptionControls();
+        console.error("Unable to save dashboard settings:", error);
+        setStatus("Unable to save your dashboard settings in this browser.", true);
+        return;
+    }
+
+    syncDashboardOptionControls();
+    renderDashboard();
+}
+
+function updateSetting(name, value) {
+    const next = { ...state.settings, [name]: value };
+
+    try {
+        settingsRepository.save(next);
+    } catch (error) {
+        initializeSettings();
+        console.error("Unable to save settings:", error);
+        setStatus("Unable to save your settings in this browser.", true);
+        return;
+    }
+
+    if (name === "visualStyle" || name === "colorMode") {
+        applyTheme();
+    } else if (name === "weekStartsOn") {
+        renderPeriodSummaries();
+    } else if (name === "currency" || name === "zeroDetails") {
+        renderDashboard();
+        renderPreviousShifts();
+    }
+}
+
+function applyTheme() {
+    document.documentElement.dataset.style = state.settings.visualStyle;
+    if (state.settings.colorMode === "system") {
+        document.documentElement.removeAttribute("data-theme");
+    } else {
+        document.documentElement.dataset.theme = state.settings.colorMode;
+    }
+
+    const dark = state.settings.colorMode === "dark"
+        || (state.settings.colorMode === "system" && systemTheme.matches);
+    const themeColors = {
+        minimalist: dark ? "#202124" : "#ffffff",
+        material: dark ? "#d0bcff" : "#6750a4",
+        "neo-brutalist": dark ? "#ffb4a9" : "#efbd26",
+        cyberpunk: dark ? "#ff007f" : "#b000a5",
+        glassmorphism: dark ? "#a78bfa" : "#6366f1",
+        skeuomorphic: dark ? "#7dd3fc" : "#3b6d9a",
+        "high-contrast": dark ? "#39ff14" : "#0047ff",
+    };
+    document.querySelector('meta[name="theme-color"]').content =
+        themeColors[state.settings.visualStyle] || themeColors.minimalist;
+}
+
+function openShiftDetail(entry, { fromNav = false, step = 0 } = {}) {
+    const dialog = entry.querySelector(".shift-detail-dialog");
+    const entries = [...shiftList.querySelectorAll(".shift-entry")];
+    const index = entries.indexOf(entry);
+    dialog.querySelector(".shift-nav-count").textContent = `${index + 1} of ${entries.length}`;
+    dialog.querySelector(".shift-nav-prev").disabled = index <= 0;
+    dialog.querySelector(".shift-nav-next").disabled = index >= entries.length - 1;
+    if (!dialog.open) {
+        shiftNavSwitching = fromNav;
+        if (step) {
+            dialog.dataset.step = step > 0 ? "next" : "prev";
+        } else {
+            delete dialog.dataset.step;
+        }
+        dialog.showModal();
+        shiftNavSwitching = false;
+    }
+    dialog.querySelector(".card-body").scrollTop = 0;
+}
+
+function stepShiftDetail(dialog, step) {
+    const entries = [...shiftList.querySelectorAll(".shift-entry")];
+    const target = entries[entries.indexOf(dialog.closest(".shift-entry")) + step];
+    if (!target) {
+        return;
+    }
+    shiftNavSwitching = true;
+    dialog.close();
+    shiftNavSwitching = false;
+    openShiftDetail(target, { fromNav: true, step });
+    const nextDialog = target.querySelector(".shift-detail-dialog");
+    nextDialog.querySelector(step < 0 ? ".shift-nav-prev" : ".shift-nav-next").focus();
+    if (nextDialog.querySelector(step < 0 ? ".shift-nav-prev" : ".shift-nav-next").disabled) {
+        nextDialog.querySelector(".close-shift-detail").focus();
+    }
+}
+
+function handleListAction(event) {
+    const button = event.target.closest("button");
+    if (!button) {
+        return;
+    }
+
+    const summaryButton = button.classList.contains("shift-summary") ? button : null;
+    if (summaryButton) {
+        openShiftDetail(summaryButton.parentElement);
+        return;
+    }
+
+    if (button.classList.contains("close-shift-detail")) {
+        button.closest("dialog").close();
+        return;
+    }
+
+    if (button.classList.contains("shift-nav-prev") || button.classList.contains("shift-nav-next")) {
+        stepShiftDetail(button.closest("dialog"), button.classList.contains("shift-nav-prev") ? -1 : 1);
+        return;
+    }
+
+    const card = button.closest(".shift-card");
+    if (!card) {
+        return;
+    }
+
+    const shiftId = Number(card.dataset.shiftId);
+    const shift = state.shifts.find((entry) => entry.id === shiftId);
+
+    if (!shift) {
+        return;
+    }
+
+    if (button.classList.contains("delete-shift")) {
+        const entries = [...shiftList.querySelectorAll(".shift-entry")];
+        const entryIndex = entries.indexOf(card.closest(".shift-entry"));
+        const wasInDialog = Boolean(card.closest("dialog"));
+        try {
+            if (!commitShiftAction(window.ShiftDomain.deleteShift(shiftId))) {
+                return;
+            }
+        } catch (error) {
+            console.error("Unable to delete shift:", error);
+            setStatus(error.message, true);
+            return;
+        }
+        renderDashboard();
+        renderPreviousShifts();
+        if (wasInDialog) {
+            const remaining = [...shiftList.querySelectorAll(".shift-entry")];
+            const neighbor = remaining[Math.min(entryIndex, remaining.length - 1)];
+            if (neighbor) {
+                openShiftDetail(neighbor, { fromNav: true });
+            }
+        }
+        setStatus("Shift deleted.");
+        return;
+    }
+
+    if (button.classList.contains("edit-shift")) {
+        card.closest("dialog")?.close();
+        populateForm(shift);
+        formTitle.textContent = "Edit Shift";
+        appNavigation.showView("new-shift");
+    }
+}
+
+formStatus.addEventListener("click", () => setStatus(""));
+
+function setStatus(message, isError = false) {
+    if (formStatusTimeout !== null) {
+        window.clearTimeout(formStatusTimeout);
+        formStatusTimeout = null;
+    }
+    formStatusExpiresAt = null;
+
+    formStatus.textContent = message;
+    formStatus.classList.toggle("error", isError);
+    formStatus.hidden = !message;
+
+    if (message && !isError) {
+        formStatusExpiresAt = Date.now() + 6000;
+        const timeoutId = window.setTimeout(() => {
+            if (formStatusTimeout !== timeoutId) {
+                return;
+            }
+            formStatus.textContent = "";
+            formStatus.hidden = true;
+            formStatusTimeout = null;
+        }, 6000);
+        formStatusTimeout = timeoutId;
+    }
+}
+
+// Older saves stored notes as one string; newer ones store a list of notes.
+function setNoteRows(notes) {
+    notesList.replaceChildren();
+    (notes.length > 0 ? notes : [""]).forEach((note) => addNoteRow(note));
+}
+
+function addNoteRow(value = "", { focus = false, after = null } = {}) {
+    const row = document.createElement("li");
+    row.className = "note-row";
+
+    const input = document.createElement("textarea");
+    input.className = "note-input";
+    input.rows = 1;
+    input.value = value;
+    input.placeholder = "Add a note";
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "ghost-button note-remove";
+    remove.textContent = "✕";
+
+    row.append(input, remove);
+    if (after) {
+        after.after(row);
+    } else {
+        notesList.appendChild(row);
+    }
+    labelNoteRows();
+    autosizeNote(input);
+    if (focus) {
+        input.focus();
+    }
+    return row;
+}
+
+function labelNoteRows() {
+    notesList.querySelectorAll(".note-row").forEach((row, index) => {
+        row.querySelector(".note-input").setAttribute("aria-label", `Note ${index + 1}`);
+        row.querySelector(".note-remove").setAttribute("aria-label", `Remove note ${index + 1}`);
+    });
+}
+
+function autosizeNote(input) {
+    if (!input.classList?.contains("note-input") || input.scrollHeight === 0) {
+        return;
+    }
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+}
+
+function removeNoteRow(row, { focusPrevious = false } = {}) {
+    const rows = [...notesList.querySelectorAll(".note-row")];
+    if (rows.length === 1) {
+        const input = row.querySelector(".note-input");
+        input.value = "";
+        autosizeNote(input);
+        input.focus();
+        return;
+    }
+
+    const index = rows.indexOf(row);
+    const preferPrevious = focusPrevious || index === rows.length - 1;
+    const neighbor = (preferPrevious ? rows[index - 1] : rows[index + 1]) || rows[index + 1] || rows[index - 1];
+    row.remove();
+    labelNoteRows();
+    neighbor.querySelector(".note-input").focus();
+}
+
+function handleAddNote() {
+    const blank = [...notesList.querySelectorAll(".note-input")].find((input) => input.value.trim() === "");
+    if (blank) {
+        blank.focus();
+    } else {
+        addNoteRow("", { focus: true });
+    }
+}
+
+function handleNoteRemove(event) {
+    const button = event.target.closest(".note-remove");
+    if (button) {
+        const row = button.closest(".note-row");
+        if (row.querySelector(".note-input").value.trim()) {
+            markShiftFormDirty();
+        }
+        removeNoteRow(row);
+        recordFormHistory();
+    }
+}
+
+function handleNoteKeydown(event) {
+    const input = event.target;
+    if (!input.classList.contains("note-input")) {
+        return;
+    }
+    const row = input.closest(".note-row");
+
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (input.value.trim() !== "") {
+            addNoteRow("", { focus: true, after: row });
+        }
+    } else if (event.key === "Backspace" && input.value === "" && notesList.children.length > 1) {
+        event.preventDefault();
+        removeNoteRow(row, { focusPrevious: true });
+        recordFormHistory();
+    }
+}
+
+function readNotes() {
+    if (getGuidedNotesAnswer() === "no") {
+        return [];
+    }
+    return [...notesList.querySelectorAll(".note-input")]
+        .map((input) => input.value.trim())
+        .filter(Boolean);
+}
+
+function getEditingShift() {
+    return state.editingShiftId === null
+        ? null
+        : state.shifts.find((shift) => shift.id === state.editingShiftId) || null;
+}
+
+function findRole(roleId) {
+    for (const workplace of state.workplaces.workplaces) {
+        const role = workplace.roles.find((entry) => entry.id === roleId);
+        if (role) {
+            return { workplace, role };
+        }
+    }
+    return null;
+}
+
+function isWorkplaceMode() {
+    const editing = getEditingShift();
+    return state.editingShiftId === null
+        || state.workplaces.workplaces.some((workplace) => !workplace.archived)
+        || Boolean(editing?.workplaceId)
+        || Boolean(editing?.roleId && findRole(editing.roleId));
+}
+
+function hasLegacyJob(editing) {
+    return Boolean(editing?.job) && !(editing.roleId && findRole(editing.roleId));
+}
+
+function fillSelect(select, options, value) {
+    select.replaceChildren(...options.map(([optionValue, label]) => {
+        const option = document.createElement("option");
+        option.value = optionValue;
+        option.textContent = label;
+        return option;
+    }));
+    select.value = options.some(([optionValue]) => optionValue === value) ? value : "";
+}
+
+function renderWorkplaceFields() {
+    const mode = isWorkplaceMode();
+    document.getElementById("shift-workplace-card").hidden = !mode || !shiftFormProgress.workplace;
+    document.getElementById("shift-workplace-field").hidden = !mode;
+    document.getElementById("shift-job-field").hidden = mode;
+    if (!mode) {
+        updateShiftLabelSuggestions();
+        return;
+    }
+
+    const editing = getEditingShift();
+    const active = state.workplaces.workplaces.filter((workplace) => !workplace.archived);
+    const preferred = getPreferredWorkplace(active);
+    const notInitialized = fields.workplace.dataset.initialized !== "true";
+    const current = fields.workplace.value
+        || editing?.workplaceId
+        || (notInitialized && !editing ? preferred : "");
+    const options = [["", "Select"]];
+    state.workplaces.workplaces
+        .filter((workplace) => !workplace.archived || workplace.id === editing?.workplaceId)
+        .forEach((workplace) => options.push([workplace.id, workplace.archived ? `${workplace.name} (archived)` : workplace.name]));
+    options.push([ADD_WORKPLACE_OPTION, "+ Add workplace…"]);
+    fillSelect(fields.workplace, options, current);
+    fields.workplace.dataset.initialized = "true";
+    fields.workplace.dataset.previousValue = fields.workplace.value;
+    updateShiftLabelSuggestions();
+    renderRoleOptions();
+    updateShiftFormProgression();
+}
+
+function getPreferredWorkplace(activeWorkplaces) {
+    const activeIds = new Set(activeWorkplaces.map((workplace) => workplace.id));
+    const lastUsed = [...state.shifts].reverse().find((shift) => activeIds.has(shift.workplaceId));
+    return lastUsed?.workplaceId || (activeWorkplaces.length === 1 ? activeWorkplaces[0].id : "");
+}
+
+function getActiveRoles(workplace) {
+    return (workplace?.roles || []).filter((role) => !role.archived);
+}
+
+function renderRoleOptions() {
+    const editing = getEditingShift();
+    const workplace = state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value);
+    const activeRoles = getActiveRoles(workplace);
+    const hasLegacyRole = hasLegacyJob(editing);
+    const current = fields.role.value || editing?.roleId || (hasLegacyJob(editing) ? LEGACY_ROLE : "");
+    const options = [["", "Select"]];
+    if (hasLegacyJob(editing)) {
+        options.push([LEGACY_ROLE, `${editing.job} (no role)`]);
+    }
+    (workplace?.roles || [])
+        .filter((role) => !role.archived || role.id === editing?.roleId)
+        .forEach((role) => options.push([role.id, role.archived ? `${role.name} (archived)` : role.name]));
+    if (workplace && !workplace.archived) {
+        options.push([ADD_ROLE_OPTION, "+ Add role…"]);
+    }
+    const hasCurrent = Boolean(current) && options.some(([value]) => value === current);
+    const autoSelected = !hasCurrent && !editing && activeRoles.length === 1;
+    fillSelect(fields.role, options, autoSelected ? activeRoles[0].id : current);
+    fields.role.required = activeRoles.length > 0;
+    document.getElementById("shift-role-field").hidden = !isWorkplaceMode()
+        || !workplace
+        || (activeRoles.length === 0 && !editing?.roleId);
+    document.getElementById("shift-role-hint").textContent = "";
+    if (autoSelected) {
+        fields.role.dataset.autoSelected = "true";
+    } else {
+        delete fields.role.dataset.autoSelected;
+    }
+    fields.role.dataset.previousValue = fields.role.value;
+}
+
+function updateShiftFormProgression() {
+    const editing = getEditingShift();
+    if (fields.date.value || editing) {
+        shiftFormProgress.workplace = true;
+    }
+
+    const workplace = state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value);
+    const hasRoles = getActiveRoles(workplace).length > 0;
+    const roleMatch = findRole(fields.role.value);
+    const hasSelectedRole = fields.role.value === LEGACY_ROLE
+        ? Boolean(hasLegacyJob(editing))
+        : Boolean(workplace && roleMatch?.workplace.id === workplace.id);
+    if (editing || (shiftFormProgress.workplace && workplace && (!hasRoles || hasSelectedRole))) {
+        shiftFormProgress.details = true;
+    }
+
+    document.getElementById("shift-workplace-card").hidden = !shiftFormProgress.workplace
+        || !isWorkplaceMode();
+    const details = document.getElementById("shift-details");
+    const wasHidden = details.hidden;
+    details.hidden = !shiftFormProgress.details;
+    if (wasHidden && !details.hidden && fields.date.value && fields.role.dataset.autoSelected === "true") {
+        delete fields.role.dataset.autoSelected;
+        applyRoleTemplate();
+    }
+    renderEntryMode();
+    syncFormHistory();
+}
+
+function syncFormHistory() {
+    if (isFormHistoryActive() && !formHistory.current) {
+        formHistory.record(captureFormSnapshot());
+    }
+    updateFormHistoryButtons();
+}
+
+function setEntryMode(mode) {
+    entryMode = mode;
+    guidedStep = { element: null, index: 0 };
+    guidedNextAttempted = false;
+    resetFormHistory();
+    if (mode === "manual") {
+        shiftFormProgress = { workplace: true, details: true };
+        syncAnswerRadios();
+    }
+    updateShiftFormProgression();
+    focusGuidedStep();
+}
+
+const GUIDED_STEP_SELECTOR = "[data-guided-step]";
+const GUIDED_CONTAINER_SELECTOR = "fieldset, .sub-card, #double-report-fields, #flexible-report-list > *, #role-no-reports-note";
+
+function getGuidedSteps() {
+    const steps = [...document.getElementById("shift-entry-fields").querySelectorAll(GUIDED_STEP_SELECTOR)]
+        .filter((element) => !element.closest("[hidden]"));
+    const clockOutStep = steps.find((step) => step.contains(fields.clockOut));
+    const breakStep = steps.find((step) => step.id === "break-time-fields")
+        || steps.find((step) => step.id === "guided-break-question");
+    if (clockOutStep && breakStep) {
+        steps.splice(steps.indexOf(clockOutStep), 1);
+        steps.splice(steps.indexOf(breakStep) + 1, 0, clockOutStep);
+    }
+    return steps;
+}
+
+function hasEntryQuestions() {
+    return Boolean(entryMode) || Boolean(getEditingShift());
+}
+
+// Manual entry and editing show the same Yes/No questions as guided Edit, so derive the answers from the data.
+function syncAnswerRadios() {
+    const check = (id) => {
+        document.getElementById(id).checked = true;
+    };
+    check(fields.breakStart.value || fields.breakEnd.value ? "shift-had-break-yes" : "shift-had-break-no");
+    check(document.getElementById("shift-no-sales-report").checked ? "shift-has-sales-report-no" : "shift-has-sales-report-yes");
+    check(document.getElementById("shift-no-tips-report").checked ? "shift-has-tips-report-no" : "shift-has-tips-report-yes");
+    const hasNotes = [...notesList.querySelectorAll(".note-input")].some((input) => input.value.trim() !== "");
+    check(hasNotes ? "shift-has-notes-yes" : "shift-has-notes-no");
+}
+
+function updateGuidedBreakQuestion(guided = hasEntryQuestions()) {
+    const question = document.getElementById("guided-break-question");
+    question.hidden = !guided;
+    document.getElementById("break-time-fields").hidden = guided && getGuidedBreakAnswer() !== "yes";
+}
+
+function getGuidedReportAnswer(kind) {
+    return form.querySelector(`input[name="${GUIDED_REPORT_KINDS[kind].radioName}"]:checked`)?.value || "";
+}
+
+function getGuidedReportKind(element) {
+    return Object.keys(GUIDED_REPORT_KINDS)
+        .find((kind) => element?.matches?.(`input[name="${GUIDED_REPORT_KINDS[kind].radioName}"]`)) || "";
+}
+
+function updateGuidedSalesReport(guided = hasEntryQuestions()) {
+    const salesAnswer = getGuidedReportAnswer("sales");
+    document.getElementById("guided-sales-report-step").hidden = !guided;
+    document.getElementById("shift-no-sales-report-control").hidden = guided;
+    document.getElementById("shift-no-sales-report-hint").hidden = guided;
+    document.getElementById("guided-sales-report-hint").hidden = !guided || salesAnswer !== "no";
+    document.getElementById("guided-sales-inputs").hidden = guided && salesAnswer !== "yes";
+
+    const tipsAnswer = getGuidedReportAnswer("tips");
+    document.getElementById("guided-tips-report-step").hidden = !guided;
+    document.getElementById("shift-no-tips-report-control").hidden = guided;
+    document.getElementById("shift-no-tips-report-hint").hidden = guided;
+    document.getElementById("guided-tips-report-hint").hidden = !guided || tipsAnswer !== "no";
+    document.getElementById("guided-tips-inputs").hidden = guided
+        ? tipsAnswer !== "yes"
+        : document.getElementById("shift-no-tips-report").checked;
+
+    document.getElementById("guided-notes-question").hidden = !guided;
+    document.getElementById("notes-entry").hidden = guided && getGuidedNotesAnswer() !== "yes";
+}
+
+function getGuidedNotesAnswer() {
+    return form.querySelector('input[name="guided-has-notes"]:checked')?.value || "";
+}
+
+// A "yes" with no usable note, or no answer at all, reviews as "no".
+function normalizeGuidedNotesAnswer() {
+    if (getGuidedNotesAnswer() !== "yes" || readNotes().length === 0) {
+        document.getElementById("shift-has-notes-no").checked = true;
+    }
+}
+
+function getGuidedBreakAnswer() {
+    return form.querySelector('input[name="guided-had-break"]:checked')?.value || "";
+}
+
+function handleGuidedBreakAnswer() {
+    if (getGuidedBreakAnswer() === "no") {
+        fields.breakStart.value = "";
+        fields.breakEnd.value = "";
+    }
+}
+
+function handleGuidedSalesReportChange(input) {
+    const kind = getGuidedReportKind(input);
+    document.getElementById(GUIDED_REPORT_KINDS[kind].checkboxId).checked = input.value === "no";
+    updateMealPeriodFields();
+    updateShiftFormProgression();
+    updateValidationErrors();
+}
+
+function renderEntryMode() {
+    const editing = Boolean(getEditingShift());
+    const chosen = editing ? "manual" : entryMode;
+    const guided = chosen === "guided";
+    const reviewing = shiftReviewing && Boolean(chosen);
+    const container = document.getElementById("shift-entry-fields");
+    container.hidden = reviewing || (!chosen && !editing);
+    document.getElementById("shift-review").hidden = !reviewing;
+    form.classList.toggle("is-guided", Boolean(chosen));
+    // Manual entry and editing are always in the Edit phase.
+    form.classList.toggle("is-guided-review", Boolean(chosen) && !guided);
+
+    const controls = document.getElementById("guided-controls");
+    const guidedButtons = document.getElementById("guided-buttons");
+    const formActions = document.getElementById("form-actions");
+    const question = document.getElementById("guided-question");
+    controls.hidden = !chosen || reviewing;
+    guidedButtons.hidden = !guided || reviewing || Boolean(guidedStep.review);
+    formActions.hidden = reviewing || !chosen || (guided && !guidedStep.review);
+    guidedCancelButton.hidden = !guided || guidedStep.review;
+    updateGuidedBreakQuestion(Boolean(chosen));
+    updateGuidedSalesReport(Boolean(chosen));
+    container.querySelectorAll(".guided-off").forEach((element) => element.classList.remove("guided-off"));
+    container.querySelectorAll(".guided-current, .guided-active-context").forEach((element) => {
+        element.classList.remove("guided-current", "guided-active-context");
+    });
+    container.querySelectorAll("[data-guided-original]").forEach((heading) => {
+        heading.textContent = heading.dataset.guidedOriginal;
+        delete heading.dataset.guidedOriginal;
+        heading.classList.remove("guided-step-question");
+    });
+    if (!guided) {
+        question.hidden = !chosen;
+        question.textContent = EDIT_PHASE_INTRO;
+        document.getElementById("guided-progress").textContent = "Edit";
+        return;
+    }
+
+    const steps = getGuidedSteps();
+    if (steps.length === 0) {
+        return;
+    }
+    const index = window.ShiftGuidedPosition.currentIndex(steps, guidedStep);
+    const review = shiftFormProgress.details && (guidedStep.review || index === steps.length);
+    const current = review ? null : steps[index];
+    guidedStep = { element: current, index: review ? steps.length : index, review };
+    updateGuidedSalesReport(guided);
+    question.hidden = !review;
+    form.classList.toggle("is-guided-review", review);
+    formActions.hidden = reviewing || !chosen || (guided && !review);
+    guidedButtons.hidden = reviewing || review;
+    guidedCancelButton.hidden = !guided || review;
+    if (review) {
+        question.textContent = EDIT_PHASE_INTRO;
+        document.getElementById("guided-progress").textContent = "Edit";
+    } else {
+        steps.forEach((step) => {
+            step.classList.toggle("guided-off", step !== current);
+        });
+        container.querySelectorAll(GUIDED_CONTAINER_SELECTOR).forEach((element) => {
+            const partOfCurrentInputs = current.matches("[data-report-inputs]")
+                && element.closest("[data-report-inputs]") === current;
+            const partOfCurrentReports = current.id === "double-report-fields"
+                && current.contains(element);
+            element.classList.toggle("guided-off", !element.contains(current) && !partOfCurrentInputs && !partOfCurrentReports);
+        });
+        const prompt = current.dataset.guidedPrompt || "";
+        question.textContent = prompt;
+        current.classList.add("guided-current");
+        const heading = getGuidedQuestionHeading(current);
+        if (heading) {
+            heading.dataset.guidedOriginal = heading.textContent;
+            heading.textContent = prompt;
+            heading.classList.add("guided-step-question");
+            const context = current.parentElement.closest("fieldset");
+            if (heading.parentElement === current && context) {
+                context.classList.add("guided-active-context");
+            }
+        }
+        document.getElementById("guided-progress").textContent = shiftFormProgress.details
+            ? `Step ${index + 1} of ${steps.length + 1}`
+            : `Step ${index + 1}`;
+    }
+    document.getElementById("guided-back").disabled = false;
+    const next = document.getElementById("guided-next");
+    next.hidden = review;
+    next.textContent = shiftFormProgress.details && index === steps.length - 1 ? "Finish" : "Next";
+    const nextIssues = review ? [] : getGuidedStepIssues(current);
+    next.disabled = false;
+    const nextHint = document.getElementById("guided-next-hint");
+    const showHint = guidedNextAttempted && nextIssues.length > 0;
+    nextHint.hidden = !showHint;
+    nextHint.textContent = showHint ? `To continue: ${nextIssues[0].message}` : "";
+}
+
+function showShiftReview(shift) {
+    const card = buildShiftCardNode(shift);
+    const summary = card.querySelector(".shift-summary");
+    summary.removeAttribute("aria-haspopup");
+    summary.tabIndex = -1;
+    const detail = card.querySelector(".shift-card");
+    detail.querySelector(".card-header-side")?.remove();
+    detail.querySelector(".card-actions")?.remove();
+    // Reuse the shift-detail styling so the preview matches the opened shift card.
+    const preview = document.createElement("details");
+    preview.className = "shift-detail-dialog shift-review-detail";
+    const detailLabel = document.createElement("summary");
+    detailLabel.textContent = "Shift details";
+    preview.append(detailLabel, detail);
+    document.getElementById("shift-review-card").replaceChildren(summary, preview);
+    const breakdown = document.getElementById("review-report-breakdown");
+    breakdown.replaceChildren();
+    const whole = shift.reports.find((report) => report.coverage === "whole");
+    shift.reports.forEach((report, index) => {
+        const row = document.createElement("li");
+        const text = document.createElement("span");
+        const source = { reports: [{ ...report, coverage: "part" }] };
+        let treatment = report.coverage === "reference" ? "reference only"
+            : report.coverage === "whole" ? "whole-shift override"
+                : report.afterWhole ? "added"
+                    : whole ? "included in whole-shift total"
+                    : "added";
+        if (report.coverage === "part" && !report.afterWhole && whole && !whole.strictWhole) {
+            const fallback = [];
+            if (whole.noTips && !report.noTips) fallback.push("tips");
+            if (whole.noSales && !report.noSales) fallback.push("sales");
+            if (fallback.length) treatment += `; ${fallback.join(" and ")} added where whole report is missing`;
+        }
+        text.textContent = `${report.label || `Report ${index + 1}`} · ${treatment} · Tips ${formatReportAmount(source, getNetTips(source), "tips")} · Sales ${formatReportAmount(source, getSalesTotal(source), "sales")}`;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "secondary-button";
+        edit.dataset.reviewReport = report.id;
+        edit.textContent = "Edit";
+        edit.setAttribute("aria-label", `Edit ${report.label || `report ${index + 1}`}`);
+        row.append(text, edit);
+        breakdown.appendChild(row);
+    });
+    if (!shift.reports.length) {
+        const row = document.createElement("li");
+        row.textContent = "No reports added.";
+        breakdown.appendChild(row);
+    }
+    
+    // Show incomplete warning if applicable
+    const incompletWarning = document.getElementById("shift-incomplete-warning");
+    const saveIncompleteButton = document.getElementById("save-incomplete-shift");
+    if (isShiftIncomplete(shift)) {
+        document.getElementById("shift-missing-fields").textContent = getMissingFieldsText(shift);
+        incompletWarning.hidden = false;
+        saveIncompleteButton.hidden = false;
+    } else {
+        incompletWarning.hidden = true;
+        saveIncompleteButton.hidden = true;
+    }
+    
+    shiftReviewing = true;
+    saveIncompleteRequested = false;
+    updateShiftFormProgression();
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    document.getElementById("shift-review-title").focus({ preventScroll: true });
+}
+
+function editShiftFromReview() {
+    shiftReviewing = false;
+    document.getElementById("shift-review-card").replaceChildren();
+    updateShiftFormProgression();
+    saveShiftDraft();
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    fields.date.focus({ preventScroll: true });
+}
+
+function getGuidedQuestionHeading(step) {
+    if (step.matches("fieldset")) {
+        return step.querySelector(":scope > legend");
+    }
+    if (step.matches("label.field")) {
+        return step.closest("fieldset")?.querySelector(":scope > legend") || null;
+    }
+    return step.querySelector(":scope > .sub-card-title, :scope > h3, :scope > legend")
+        || step.closest("fieldset")?.querySelector(":scope > legend")
+        || null;
+}
+
+function getShiftDraftControlKey(control) {
+    if (control.id) {
+        return `id:${control.id}`;
+    }
+    const report = control.closest("[data-report-period]");
+    if (!report) {
+        return null;
+    }
+    if (control.matches("[data-report-toggle]")) {
+        return `report:${report.dataset.reportPeriod}:enabled`;
+    }
+    const field = control.dataset.reportField;
+    return field ? `report:${report.dataset.reportPeriod}:${field}` : null;
+}
+
+function saveShiftDraft() {
+    if (!entryMode || state.editingShiftId !== null || !shiftFormDirty) {
+        return;
+    }
+
+    const values = {};
+    getHistoryControls().forEach((control) => {
+        const key = getShiftDraftControlKey(control);
+        if (key) {
+            values[key] = control.type === "checkbox" || control.type === "radio"
+                ? control.checked
+                : control.value;
+        }
+    });
+
+    const draft = {
+        version: 1,
+        mode: entryMode,
+        values,
+        workedPeriodIds: [...workedPeriodList.children].map((row) => row.dataset.workedPeriodId),
+        notes: [...notesList.querySelectorAll(".note-input")]
+            .map((input) => input.value)
+            .filter((value) => value.trim() !== ""),
+        step: {
+            id: guidedStep.element?.id || "",
+            index: Number.isInteger(guidedStep.index) ? guidedStep.index : 0,
+            review: guidedStep.review === true,
+        },
+        progress: { ...shiftFormProgress },
+        reviewing: shiftReviewing,
+        reportEntry: document.getElementById("add-report-dialog").open ? {
+            step: reportDialogState.currentStep,
+            values: Object.fromEntries([...document.querySelectorAll("#add-report-form input, #add-report-form select")]
+                .map((input) => [input.id, input.type === "checkbox" ? input.checked : input.value])),
+        } : null,
+    };
+
+    try {
+        shiftDraftRepository.save(draft);
+        shiftDraftSaved = true;
+    } catch (error) {
+        shiftDraftSaved = false;
+        console.error("Unable to save shift draft:", error);
+        setStatus("Unable to save the unfinished shift locally. Your browser storage may be full.", true);
+    }
+}
+
+function hasRecoverableShiftDraft() {
+    return Boolean(entryMode) && state.editingShiftId === null && shiftDraftSaved;
+}
+
+function readShiftDraft() {
+    let saved;
+    try {
+        saved = shiftDraftRepository.read();
+    } catch (error) {
+        console.error("Unable to read saved shift draft:", error);
+        setStatus("Unable to read the saved shift draft from this browser.", true);
+        return null;
+    }
+    if (!saved) {
+        return null;
+    }
+    if (saved.corrupt) {
+        console.error("Unable to read saved shift draft:", saved.error);
+        setStatus("The saved shift draft is unreadable. You can discard it or leave it for later.", true);
+    }
+    return saved;
+}
+
+function clearShiftDraft({ quiet = false } = {}) {
+    try {
+        shiftDraftRepository.clear();
+        shiftDraftSaved = false;
+        return true;
+    } catch (error) {
+        console.error("Unable to clear saved shift draft:", error);
+        if (!quiet) {
+            setStatus("Unable to clear the saved shift draft from this browser.", true);
+        }
+        return false;
+    }
+}
+
+function promptToResumeShiftDraft() {
+    if (shiftDraftPromptOpen || state.editingShiftId !== null) {
+        return;
+    }
+    const saved = readShiftDraft();
+    if (!saved) {
+        return;
+    }
+
+    if (saved.corrupt) {
+        const dialog = document.getElementById("shift-draft-dialog");
+        const discardButton = document.getElementById("discard-shift-draft");
+        const message = document.getElementById("shift-draft-message");
+        message.textContent = "This saved draft can't be resumed, but you can discard it or leave it for later.";
+        const resumeButton = document.getElementById("resume-shift-draft");
+        resumeButton.disabled = true;
+        shiftDraftPromptOpen = true;
+        dialog.showModal();
+        discardButton.focus();
+    } else {
+        restoreShiftDraft(saved.draft);
+    }
+}
+
+function restoreShiftDraft(draft) {
+    resetForm();
+    setEntryMode(draft.mode);
+    if (draft.progress) shiftFormProgress = { ...draft.progress };
+
+    const { values, reportIds, workedPeriodIds, legacyMealPeriod, restoringLegacySingle } =
+        window.ShiftDraftConversion.prepare(draft, reportPeriods);
+    restoreWorkedPeriodIds(workedPeriodIds);
+    reportIds.forEach((id) => addFlexibleReport(id));
+
+    const workplaceValue = values[`id:${fields.workplace.id}`];
+    if (typeof workplaceValue === "string") {
+        fields.workplace.value = workplaceValue;
+        fields.workplace.dataset.previousValue = fields.workplace.value;
+        renderRoleOptions();
+    }
+
+    const unavailableFields = [];
+    getHistoryControls().forEach((control) => {
+        const key = getShiftDraftControlKey(control);
+        if (!key || !Object.hasOwn(values, key)) {
+            return;
+        }
+        const value = values[key];
+        if (control.type === "checkbox" || control.type === "radio") {
+            control.checked = value;
+        } else {
+            control.value = value;
+            if (control.tagName === "SELECT" && value !== "" && control.value !== value) {
+                unavailableFields.push(control.closest("label")?.querySelector("span")?.textContent || control.id);
+            }
+        }
+    });
+    if (!Array.isArray(draft.workedPeriodIds)
+        && !Object.keys(values).some((key) => /^id:worked-period-\d+$/.test(key))
+        && !fields.workedPeriods.value.trim()
+        && ["Lunch", "Dinner"].includes(legacyMealPeriod)) {
+        fields.workedPeriods.value = legacyMealPeriod;
+    }
+    if (restoringLegacySingle) {
+        const node = flexibleReportList.querySelector('[data-report-period="generic-1"]');
+        const report = window.ShiftDraftConversion.legacySingleReport(values, legacyMealPeriod, fields.workedPeriods.value);
+        Object.entries(report).forEach(([field, value]) => {
+            const control = node.querySelector(`[data-report-field="${field}"]`);
+            if (["strictWhole", "noSales", "noTips"].includes(field)) {
+                control.checked = value;
+            } else {
+                control.value = value;
+            }
+        });
+    }
+    setNoteRows(draft.notes);
+    delete fields.role.dataset.autoSelected;
+    fields.role.dataset.previousValue = fields.role.value;
+    fields.job.dataset.previousValue = fields.job.value;
+    updateMealPeriodFields();
+    updateFlexibleReportSummary();
+    updateShiftFormProgression();
+
+    if (draft.mode === "guided") {
+        const steps = getGuidedSteps();
+        guidedStep = window.ShiftGuidedPosition.restore(steps, draft.step, shiftFormProgress.details);
+    }
+
+    shiftFormDirty = true;
+    shiftDraftSaved = true;
+    resetFormHistory();
+    syncFormHistory();
+    updateShiftFormProgression();
+    if (unavailableFields.length > 0) {
+        setStatus(`Some draft selections are no longer available: ${unavailableFields.join(", ")}. Review them before saving.`, true);
+    }
+    if (draft.reviewing && !draft.reportEntry) {
+        const shift = readFormValues();
+        const issues = validateShift(shift, isShiftIncomplete(shift));
+        if (issues.length === 0) {
+            try {
+                validateFlexibleReports(shift.reports);
+                showShiftReview(shift);
+                return;
+            } catch (error) {
+                setStatus(error.message, true);
+            }
+        } else {
+            showValidationErrors(issues);
+            return;
+        }
+    }
+    focusGuidedStep();
+    if (draft.reportEntry && draft.mode === "guided") {
+        openAddReportDialog();
+        Object.entries(draft.reportEntry.values).forEach(([id, value]) => {
+            const control = document.getElementById(id);
+            if (!control || !control.closest("#add-report-form")) return;
+            if (control.type === "checkbox" && typeof value === "boolean") {
+                control.checked = value;
+                control.dispatchEvent(new Event("change", { bubbles: true }));
+            } else if (typeof value === "string") {
+                control.value = value;
+            }
+        });
+        reportDialogState.currentStep = Math.min(draft.reportEntry.step, getReportDialogSteps().length - 1);
+        reportDialogShowStep(reportDialogState.currentStep);
+        saveShiftDraft();
+    }
+}
+
+function resumeShiftDraft() {
+    const saved = readShiftDraft();
+    if (!saved?.draft) {
+        return;
+    }
+    shiftDraftPromptOpen = false;
+    document.getElementById("shift-draft-dialog").close();
+    restoreShiftDraft(saved.draft);
+}
+
+function discardShiftDraft() {
+    if (!clearShiftDraft()) {
+        return;
+    }
+    shiftDraftPromptOpen = false;
+    document.getElementById("shift-draft-dialog").close();
+    resetForm();
+    setEntryMode("guided");
+}
+
+function dismissShiftDraft() {
+    if (!shiftDraftPromptOpen) {
+        return;
+    }
+    shiftDraftPromptOpen = false;
+    document.getElementById("shift-draft-dialog").close();
+    leaveShiftEntry();
+}
+
+function leaveShiftEntry() {
+    appNavigation.leaveEntry(resetForm);
+}
+
+function cancelShiftEntry() {
+    showConfirmDialog(
+        "Cancel this shift?",
+        "Your entries will be discarded.",
+        "Cancel"
+    ).then((confirmed) => {
+        if (confirmed
+            && (state.editingShiftId !== null || clearShiftDraft())) {
+            leaveShiftEntry();
+        }
+    });
+}
+
+function moveGuidedStep(direction) {
+    if (direction > 0 && flexibleReportList.querySelector(".report-editor:not([hidden])")) {
+        setStatus("Finish or cancel the open report first.", true);
+        return;
+    }
+    const steps = getGuidedSteps();
+    const current = window.ShiftGuidedPosition.currentIndex(steps, guidedStep);
+    if (direction < 0 && current === 0) {
+        if (shiftFormDirty) {
+            cancelShiftEntry();
+        } else {
+            clearShiftDraft({ quiet: true });
+            leaveShiftEntry();
+        }
+        return;
+    }
+    if (direction > 0 && current >= steps.length) {
+        return;
+    }
+    if (direction > 0 && steps[current]?.id === "shift-date-card") {
+        shiftFormProgress.workplace = true;
+        if (!isWorkplaceMode()) shiftFormProgress.details = true;
+    }
+    if (direction > 0 && steps[current]?.id === "shift-workplace-card") {
+        shiftFormProgress.details = true;
+    }
+    guidedNextAttempted = false;
+    updateShiftFormProgression();
+    const refreshedSteps = getGuidedSteps();
+    const index = Math.max(0, Math.min(refreshedSteps.length, current + direction));
+    if (index === refreshedSteps.length) {
+        normalizeGuidedNotesAnswer();
+    }
+    guidedStep = { element: refreshedSteps[index] || null, index };
+    updateShiftFormProgression();
+    markShiftFormDirty();
+    if (direction > 0 && index === refreshedSteps.length) {
+        const shift = readFormValues();
+        const issues = validateShift(shift);
+        if (issues.length === 0) {
+            try {
+                validateFlexibleReports(shift.reports);
+                clearValidationErrors();
+                showShiftReview(shift);
+                saveShiftDraft();
+                return;
+            } catch (error) {
+                setStatus(error.message, true);
+            }
+        } else {
+            showValidationErrors(issues);
+            saveShiftDraft();
+            return;
+        }
+    }
+    saveShiftDraft();
+    focusGuidedStep();
+}
+
+function getGuidedStepIssues(step) {
+    if (!step) {
+        return [];
+    }
+    return validateShift(readFormValues()).filter(({ field }) => step.contains(fields[field]));
+}
+
+function maybeAutoAdvanceGuidedStep(event) {
+    if (entryMode !== "guided" || !guidedStep.element || !guidedStep.element.contains(event.target)) {
+        return;
+    }
+
+    const step = guidedStep.element;
+    const isBreakChoice = event.target.matches('input[name="guided-had-break"]');
+    const isNoReportChoice = event.target.matches("#shift-no-sales-report, #shift-no-tips-report")
+        && event.target.checked;
+    const isNoSalesChoice = Boolean(getGuidedReportKind(event.target))
+        || event.target.matches('input[name="guided-has-notes"]');
+    const requiresBreakTimes = step.id === "break-time-fields" && getGuidedBreakAnswer() === "yes";
+    if (!step.querySelector("[required]") && !isBreakChoice && !isNoReportChoice
+        && !isNoSalesChoice && !requiresBreakTimes) {
+        return;
+    }
+
+    const issues = validateShift(readFormValues())
+        .filter(({ field }) => step.contains(fields[field]));
+    if (issues.length === 0) {
+        moveGuidedStep(1);
+    }
+}
+
+function focusGuidedStep() {
+    if (entryMode !== "guided") {
+        return;
+    }
+    if (!guidedStep.element) {
+        document.getElementById("guided-question").focus({ preventScroll: true });
+        return;
+    }
+    const focusable = [...guidedStep.element.querySelectorAll("input, select, textarea, button")]
+        .find((element) => !element.disabled && !element.closest("[hidden], .guided-off"));
+    focusable?.focus({ preventScroll: true });
+}
+
+function applyRoleTemplate() {
+    const hint = document.getElementById("shift-role-hint");
+    hint.textContent = "";
+    updateMealPeriodFields();
+    const match = findRole(fields.role.value);
+    if (!match?.role.template) {
+        return;
+    }
+
+    const updates = window.ShiftRoleTemplate.getPrefill(match.role.template, {
+        clockIn: fields.clockIn.value,
+        clockOut: fields.clockOut.value,
+        breakStart: fields.breakStart.value,
+        breakEnd: fields.breakEnd.value,
+        mealPeriod: fields.mealPeriod.value,
+    });
+    Object.entries(updates).forEach(([field, value]) => {
+        fields[field].value = value;
+    });
+    if (updates.mealPeriod) {
+        if (["Lunch", "Dinner"].includes(updates.mealPeriod)
+            && !getWorkedPeriodValues().length) {
+            fields.workedPeriods.value = updates.mealPeriod;
+            fields.workedPeriods.dataset.legacyValue = updates.mealPeriod;
+        }
+    }
+    const filled = Object.keys(updates).length;
+    if (filled > 0) {
+        updateMealPeriodFields();
+        markShiftFormDirty();
+        hint.textContent = `Filled ${filled} empty ${filled === 1 ? "field" : "fields"} from the ${match.role.name} template.`;
+    }
+}
+
+function handleWorkplaceFieldChange() {
+    if (fields.workplace.value === ADD_WORKPLACE_OPTION) {
+        fields.workplace.value = fields.workplace.dataset.previousValue || "";
+        renderRoleOptions();
+        updateShiftFormProgression();
+        updateValidationErrors();
+        openWorkplaceSetup({ returnToShift: true });
+        return;
+    }
+    fields.workplace.dataset.previousValue = fields.workplace.value;
+    renderRoleOptions();
+    if (fields.role.dataset.autoSelected === "true") {
+        delete fields.role.dataset.autoSelected;
+        applyRoleTemplate();
+    }
+    updateMealPeriodFields();
+    document.getElementById("shift-role-hint").textContent = "";
+    updateShiftFormProgression();
+    updateValidationErrors();
+}
+
+function handleRoleFieldChange() {
+    if (fields.role.value === ADD_ROLE_OPTION) {
+        fields.role.value = fields.role.dataset.previousValue || "";
+        void addRoleFromShift();
+        return;
+    }
+    fields.role.dataset.previousValue = fields.role.value;
+    delete fields.role.dataset.autoSelected;
+    applyRoleTemplate();
+    updateShiftFormProgression();
+    updateValidationErrors();
+}
+
+function handleLegacyJobFieldChange() {
+    if (fields.job.value !== ADD_WORKPLACE_OPTION) {
+        fields.job.dataset.previousValue = fields.job.value;
+        updateValidationErrors();
+        return;
+    }
+    fields.job.value = fields.job.dataset.previousValue || "";
+    updateValidationErrors();
+    openWorkplaceSetup({ returnToShift: true });
+}
+
+async function addRoleFromShift() {
+    const workplace = state.workplaces.workplaces.find((entry) => (
+        entry.id === fields.workplace.value && !entry.archived
+    ));
+    if (!workplace) {
+        return;
+    }
+    const added = await askForRoles(workplace);
+    if (added === null) {
+        fields.role.focus();
+        return;
+    }
+    const result = commitWorkplaces((draft) => {
+        let last = {};
+        for (const name of added.names) {
+            last = window.Workplaces.addRole(draft, workplace.id, name);
+            if (last.error) {
+                return last;
+            }
+        }
+        return last;
+    });
+    if (result.error) {
+        setStatus(result.error, true);
+        return;
+    }
+    if (result.failed) {
+        return;
+    }
+    renderWorkplaces();
+    fields.workplace.value = workplace.id;
+    fields.workplace.dataset.previousValue = workplace.id;
+    renderRoleOptions();
+    const role = state.workplaces.workplaces
+        .find((entry) => entry.id === workplace.id)
+        ?.roles.find((entry) => entry.name === added.names[0]);
+    if (role) {
+        fields.role.value = role.id;
+        fields.role.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    setStatus(added.names.length === 1
+        ? `Added role “${added.names[0]}” to ${workplace.name}.`
+        : `Added ${added.names.length} roles to ${workplace.name}.`);
+}
+
+function resetForm(shouldClearStatus = true) {
+    form.reset();
+    flexibleReportList.replaceChildren();
+    resetWorkedPeriods();
+    resetFormHistory();
+    shiftFormDirty = false;
+    shiftDraftSaved = false;
+    shiftFormProgress = { workplace: false, details: false };
+    entryMode = null;
+    shiftReviewing = false;
+    document.getElementById("shift-review-card").replaceChildren();
+    guidedStep = { element: null, index: 0 };
+    delete fields.workplace.dataset.initialized;
+    guidedNextAttempted = false;
+    updateMealPeriodFields();
+    setNoteRows([]);
+    state.editingShiftId = null;
+    renderWorkplaceFields();
+    updateMealPeriodFields();
+    updateShiftFormProgression();
+    document.getElementById("shift-role-hint").textContent = "";
+    formTitle.textContent = "New Shift";
+    Object.values(fields).forEach((field) => {
+        if (field && (field.tagName === "INPUT" || field.tagName === "TEXTAREA")) {
+            field.value = field.defaultValue || "";
+        }
+    });
+    updateWorkedPeriodFields();
+
+    clearValidationErrors();
+    if (shouldClearStatus) {
+        setStatus("");
+    }
+}
+
+function populateForm(shift) {
+    shiftFormDirty = false;
+    shiftDraftSaved = false;
+    shiftReviewing = false;
+    shiftFormProgress = { workplace: true, details: true };
+    state.editingShiftId = shift.id;
+    fields.date.value = shift.date || "";
+    fields.mealPeriod.value = shift.mealPeriod || "";
+    setWorkedPeriods(getWorkedPeriodLabels(shift));
+    document.getElementById("shift-no-sales-report").checked = !hasSalesReport(shift);
+    document.getElementById("shift-no-tips-report").checked = !hasTipReport(shift);
+    updateMealPeriodFields();
+    fields.workplace.value = "";
+    fields.role.value = "";
+    renderWorkplaceFields();
+    document.getElementById("shift-role-hint").textContent = "";
+    fields.job.value = shift.job || "";
+    fields.job.dataset.previousValue = fields.job.value;
+    fields.clockIn.value = shift.clockIn || "";
+    fields.clockOut.value = shift.clockOut || "";
+    fields.breakStart.value = shift.breakStart || "";
+    fields.breakEnd.value = shift.breakEnd || "";
+    const hadBreak = Boolean(shift.breakStart || shift.breakEnd);
+    form.querySelector(`input[name="guided-had-break"][value="${hadBreak ? "yes" : "no"}"]`).checked = true;
+    setNoteRows(getNotes(shift));
+    if (Array.isArray(shift.reports)) {
+        flexibleReportList.replaceChildren();
+        shift.reports.forEach((report) => {
+            const node = addFlexibleReport(report.id);
+            node.querySelector('[data-report-field="label"]').value = report.label;
+            node.querySelector('[data-report-field="coverage"]').value = report.coverage;
+            node.querySelector('[data-report-field="strictWhole"]').checked = report.strictWhole === true;
+            node.querySelector('[data-report-field="afterWhole"]').checked = report.afterWhole === true;
+            node.querySelector('[data-report-field="noSales"]').checked = report.noSales === true;
+            node.querySelector('[data-report-field="noTips"]').checked = report.noTips === true;
+            reportAmountFields.forEach((field) => {
+                node.querySelector(`[data-report-field="${field}"]`).value = formatInputAmount(report[field]);
+            });
+        });
+        updateFlexibleReportSummary();
+    } else {
+        flexibleReportList.replaceChildren();
+    }
+    updateMealPeriodFields();
+    syncAnswerRadios();
+    resetFormHistory();
+    updateShiftFormProgression();
+}
+
+function markShiftFormDirty() {
+    shiftFormDirty = true;
+}
+
+// Snapshots are taken when a change is committed (not per keystroke),
+// so text fields keep their native in-field undo.
+
+function getHistoryControls() {
+    return [...document.querySelectorAll(
+        "#shift-entry-fields input, #shift-entry-fields select, #shift-entry-fields textarea:not(.note-input)",
+    )].filter((control) => !control.closest("#single-report-fields"));
+}
+
+function isFormHistoryActive() {
+    const chosen = getEditingShift() ? "manual" : entryMode;
+    return Boolean(chosen) && !shiftReviewing && (chosen !== "guided" || Boolean(guidedStep.review));
+}
+
+function captureFormSnapshot() {
+    const controls = getHistoryControls();
+    return {
+        reportIds: [...flexibleReportList.children].map((node) => node.dataset.reportPeriod),
+        workedPeriodIds: [...workedPeriodList.children].map((row) => row.dataset.workedPeriodId),
+        values: controls.map((control) => (
+            control.type === "checkbox" || control.type === "radio" ? control.checked : control.value
+        )),
+        notes: [...notesList.querySelectorAll(".note-input")]
+            .map((input) => input.value)
+            .filter((value) => value.trim() !== ""),
+    };
+}
+
+function resetFormHistory() {
+    formHistory.reset();
+}
+
+function getChangeLabel(target) {
+    if (!target || target === notesList || notesList.contains(target)) {
+        return "Notes";
+    }
+    const label = target.closest?.("label.field")?.querySelector(":scope > span")?.textContent
+        || target.getAttribute?.("aria-label")
+        || target.closest?.("fieldset")?.querySelector(":scope > legend")?.textContent
+        || "Change";
+    return label.trim();
+}
+
+function recordFormHistory(event) {
+    if (!isFormHistoryActive()) {
+        return;
+    }
+    const snapshot = captureFormSnapshot();
+    snapshot.label = getChangeLabel(event?.target);
+    if (formHistory.record(snapshot)) {
+        updateFormHistoryButtons();
+    }
+}
+
+function applyFormSnapshot(snapshot) {
+    flexibleReportList.replaceChildren();
+    (snapshot.reportIds || []).forEach((id) => addFlexibleReport(id));
+    restoreWorkedPeriodIds(snapshot.workedPeriodIds);
+    const controls = getHistoryControls();
+    if (controls.length !== snapshot.values.length) {
+        return;
+    }
+    const apply = (control, value) => {
+        if (control.type === "checkbox" || control.type === "radio") {
+            control.checked = value;
+        } else {
+            control.value = value;
+        }
+    };
+    // Role options depend on the workplace, so restore the workplace first.
+    const workplaceIndex = controls.indexOf(fields.workplace);
+    if (workplaceIndex >= 0) {
+        apply(fields.workplace, snapshot.values[workplaceIndex]);
+        fields.workplace.dataset.previousValue = fields.workplace.value;
+        renderRoleOptions();
+    }
+    controls.forEach((control, index) => {
+        if (control !== fields.workplace) {
+            apply(control, snapshot.values[index]);
+        }
+    });
+    delete fields.role.dataset.autoSelected;
+    fields.role.dataset.previousValue = fields.role.value;
+    fields.job.dataset.previousValue = fields.job.value;
+    setNoteRows(snapshot.notes);
+    shiftFormDirty = true;
+    updateMealPeriodFields();
+    updateFlexibleReportSummary();
+    updateShiftFormProgression();
+    updateValidationErrors();
+}
+
+function stepFormHistory(direction) {
+    if (!isFormHistoryActive()) {
+        return;
+    }
+    const transition = formHistory.step(direction);
+    if (!transition) {
+        return;
+    }
+    applyFormSnapshot(transition.snapshot);
+    updateFormHistoryButtons();
+    announceFormHistory(direction < 0 ? `Undid: ${transition.label}` : `Redid: ${transition.label}`);
+}
+
+let formHistoryMessageTimer = null;
+
+function announceFormHistory(message) {
+    const output = document.getElementById("edit-history-message");
+    output.textContent = message;
+    clearTimeout(formHistoryMessageTimer);
+    formHistoryMessageTimer = setTimeout(() => {
+        output.textContent = "";
+    }, 3000);
+}
+
+function updateFormHistoryButtons() {
+    const hasHistory = formHistory.canUndo || formHistory.canRedo;
+    document.getElementById("edit-history").hidden = !isFormHistoryActive() || !hasHistory;
+    document.getElementById("undo-edit").disabled = !formHistory.canUndo;
+    document.getElementById("redo-edit").disabled = !formHistory.canRedo;
+}
+
+function handleFormHistoryKeydown(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || !isFormHistoryActive()) {
+        return;
+    }
+    const key = event.key.toLowerCase();
+    const isRedo = key === "y" || (key === "z" && event.shiftKey);
+    const isUndo = key === "z" && !event.shiftKey;
+    if (!isUndo && !isRedo) {
+        return;
+    }
+    // Leave text fields to the browser's own undo.
+    const target = event.target;
+    if (target.matches?.("textarea, input:not([type=checkbox]):not([type=radio]):not([type=button])")) {
+        return;
+    }
+    if (!document.getElementById("new-shift").contains(target) && target !== document.body) {
+        return;
+    }
+    event.preventDefault();
+    stepFormHistory(isRedo ? 1 : -1);
+}
+
+function handleFormSubmit(event) {
+    event.preventDefault();
+
+    if (!shiftReviewing && flexibleReportList.querySelector(".report-editor:not([hidden])")) {
+        setStatus("Finish or cancel the open report first.", true);
+        return;
+    }
+    if (!shiftReviewing && entryMode === "guided" && !getEditingShift() && !guidedStep.review && guidedStep.element) {
+        moveGuidedStep(1);
+        return;
+    }
+
+    try {
+        updateShiftFormProgression();
+        const shift = readFormValues();
+        if (Array.isArray(shift.reports)) {
+            validateFlexibleReports(shift.reports);
+        }
+        const allowPartial = saveIncompleteRequested || (!shiftReviewing && isShiftIncomplete(shift));
+        const issues = validateShift(shift, allowPartial);
+        if (issues.length > 0) {
+            showValidationErrors(issues);
+            return;
+        }
+        clearValidationErrors();
+
+        if (!shiftReviewing) {
+            showShiftReview(shift);
+            return;
+        }
+
+        const isNewShift = state.editingShiftId === null;
+        if (!isNewShift && !state.shifts.some((entry) => entry.id === state.editingShiftId)) {
+            setStatus("This shift no longer exists. Your edits have not been saved.", true);
+            return;
+        }
+        const action = isNewShift
+            ? window.ShiftDomain.addShift(shift)
+            : window.ShiftDomain.replaceShift(shift);
+        if (!commitShiftAction(action)) {
+            setStatus(shiftRepository.writeBlocked
+                ? "The shift could not be saved. Saving is disabled to protect existing data; resolve the storage problem or restore a backup."
+                : "The shift could not be saved. Your entries are still available to retry.", true);
+            return;
+        }
+        const draftCleared = !isNewShift || clearShiftDraft({ quiet: true });
+        renderDashboard();
+        renderPreviousShifts();
+        const successMessage = isNewShift ? "Shift saved." : "Shift updated.";
+        resetForm(false);
+        appNavigation.showView("dashboard");
+        setStatus(
+            draftCleared ? successMessage : "Shift saved, but the unfinished draft could not be cleared.",
+            !draftCleared,
+        );
+    } catch (error) {
+        setStatus(error.message, true);
+    }
+}
+
+function readFormValues() {
+    const editing = getEditingShift();
+    const workplaceMode = isWorkplaceMode();
+    return window.ShiftRecord.create({
+        id: state.editingShiftId ?? createShiftId(),
+        date: fields.date.value,
+        mealPeriod: fields.mealPeriod.value,
+        workedPeriods: getWorkedPeriodValues(),
+        job: fields.job.value,
+        clockIn: fields.clockIn.value,
+        clockOut: fields.clockOut.value,
+        breakStart: fields.breakStart.value,
+        breakEnd: fields.breakEnd.value,
+        notes: readNotes(),
+        reports: readFlexibleReports(),
+    }, {
+        editing,
+        workplaceMode,
+        workplace: workplaceMode ? state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value) : null,
+        roleMatch: workplaceMode ? findRole(fields.role.value) : null,
+        legacyRoleSelected: fields.role.value === LEGACY_ROLE,
+        capabilities: selectedRoleCapabilities(),
+    });
+}
+
+function validateFlexibleReports(reports) {
+    if (reports.filter((report) => report.coverage === "whole").length > 1) {
+        throw new Error("Choose only one whole-shift report.");
+    }
+    const invalid = [...flexibleReportList.querySelectorAll('input[type="number"]')]
+        .find((input) => input.willValidate && !input.validity.valid);
+    if (invalid) {
+        invalid.focus();
+        throw new Error("Enter a valid nonnegative amount for each report field.");
+    }
+}
+
+function validateShift(shift, allowPartial = false) {
+    const editing = getEditingShift();
+    const workplace = state.workplaces.workplaces.find((entry) => entry.id === shift.workplaceId);
+    const roleMatch = findRole(shift.roleId);
+    const guided = entryMode === "guided";
+    return window.ShiftValidation.validateShift(shift, {
+        allowPartial,
+        workplaceMode: isWorkplaceMode(),
+        legacyEdit: Boolean(editing && !editing.workplaceId && !editing.roleId),
+        workplace,
+        hasActiveRoles: getActiveRoles(workplace).length > 0,
+        roleWorkplaceId: roleMatch?.workplace.id,
+        guided,
+        requireSalesAnswer: guided && guidedStep.element?.id === "guided-sales-report-step",
+        requireTipsAnswer: guided && guidedStep.element?.id === "guided-tips-report-step",
+        breakAnswer: getGuidedBreakAnswer(),
+        salesAnswer: getGuidedReportAnswer("sales"),
+        tipsAnswer: getGuidedReportAnswer("tips"),
+    });
+}
+
+function getIncompleteFields(shift) {
+    return window.ShiftValidation.getIncompleteFields(shift, isWorkplaceMode());
+}
+
+function getMissingFieldsText(shift) {
+    const fields = getIncompleteFields(shift);
+    if (fields.length === 0) return "";
+    return "Missing: " + fields.join(", ");
+}
+
+function isShiftIncomplete(shift) {
+    return getIncompleteFields(shift).length > 0;
+}
+
+function showValidationErrors(issues, shouldFocus = true) {
+    clearValidationErrors();
+    if (issues.length === 0) {
+        return;
+    }
+
+    const summary = document.getElementById("form-errors");
+    const list = summary.querySelector("ul");
+    const firstField = fields[issues[0].field];
+
+    issues.forEach(({ field, message }) => {
+        const input = fields[field];
+        const errorId = getValidationErrorId(field, input);
+        const error = document.getElementById(errorId);
+        input.setAttribute("aria-invalid", "true");
+        error.textContent = message;
+        error.hidden = false;
+
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = `#${input.id}`;
+        link.textContent = message;
+        link.addEventListener("click", () => revealGuidedField(input));
+        item.appendChild(link);
+        list.appendChild(item);
+    });
+
+    summary.hidden = false;
+    if (shouldFocus) {
+        revealGuidedField(firstField);
+        firstField.focus();
+    }
+}
+
+function revealGuidedField(input) {
+    if (entryMode !== "guided" || getEditingShift() || guidedStep.review) {
+        return;
+    }
+    const step = getGuidedSteps().find((element) => element.contains(input));
+    if (step) {
+        guidedStep = { element: step, index: 0 };
+        renderEntryMode();
+    }
+}
+
+function getValidationErrorId(field, input) {
+    if (field === "workedPeriods") {
+        return "shift-meal-period-error";
+    }
+    if (field === "hadBreak") {
+        return "shift-had-break-error";
+    }
+    if (field === "salesReport") {
+        return "shift-sales-report-error";
+    }
+    if (field === "tipsReport") {
+        return "shift-tips-report-error";
+    }
+    return `${input.id}-error`;
+}
+
+function selectNumberOnFocus(event) {
+    const input = event.target;
+    if (input.tagName === "INPUT" && input.type === "number") {
+        input.dataset.selectedOnFocus = "true";
+        input.select();
+    }
+}
+
+function updateValidationErrors() {
+    const summary = document.getElementById("form-errors");
+    if (!summary.hidden) {
+        showValidationErrors(filterIssuesToGuidedStep(validateShift(readFormValues())), false);
+    }
+}
+
+function filterIssuesToGuidedStep(issues) {
+    if (entryMode !== "guided" || getEditingShift() || guidedStep.review || !guidedStep.element) {
+        return issues;
+    }
+    return issues.filter(({ field }) => guidedStep.element.contains(fields[field]));
+}
+
+function clearValidationErrors() {
+    const summary = document.getElementById("form-errors");
+    summary.querySelector("ul").replaceChildren();
+    summary.hidden = true;
+
+    Object.values(fields).forEach((field) => {
+        if (!field.hasAttribute("aria-invalid")) {
+            return;
+        }
+
+        field.removeAttribute("aria-invalid");
+        const errorId = getValidationErrorId(
+            field === fields.hadBreak ? "hadBreak"
+                : field === fields.salesReport ? "salesReport"
+                    : field === fields.tipsReport ? "tipsReport" : "",
+            field
+        );
+        const error = document.getElementById(errorId);
+        error.textContent = "";
+        error.hidden = true;
+    });
+}
+
+function renderDashboard() {
+    dashboardCoordinator.renderDashboard();
+}
+
+function applyDashboardPreferences() {
+    dashboardCoordinator.applyPreferences();
+}
+
+function renderPreviousShifts() {
+    updateFilterControls();
+    const fromDate = filterDateFrom.value;
+    const toDate = filterDateTo.value;
+    const filtered = getFilteredShifts();
+
+    if (fromDate && toDate && fromDate > toDate) {
+        historyStatus.textContent = "The start date must be on or before the end date.";
+        historyStatus.removeAttribute("aria-label");
+        shiftList.replaceChildren();
+        return;
+    }
+
+    historyStatus.textContent = String(filtered.length);
+    historyStatus.setAttribute("aria-label", filtered.length === 1 ? "1 shift" : `${filtered.length} shifts`);
+
+    if (filtered.length === 0) {
+        shiftList.replaceChildren(createEmptyState("No shifts match the current filters."));
+        return;
+    }
+
+    const fragment = document.createDocumentFragment();
+
+    filtered.forEach((shift) => {
+        fragment.appendChild(buildShiftCardNode(shift));
+    });
+
+    shiftList.replaceChildren(fragment);
+}
+
+function buildShiftCardNode(shift) {
+    const cardNode = template.content.cloneNode(true);
+    const card = cardNode.querySelector(".shift-card");
+    card.dataset.shiftId = String(shift.id);
+    const summary = cardNode.querySelector(".shift-summary");
+    summary.dataset.shiftId = String(shift.id);
+    const weekday = new Date(`${shift.date}T00:00:00`)
+        .toLocaleDateString("en-US", { weekday: "short" });
+    summary.querySelector(".summary-date").textContent = Number.isNaN(Date.parse(shift.date))
+        ? formatDate(shift.date)
+        : `${weekday}, ${formatDate(shift.date)}`;
+    summary.querySelector(".summary-job").textContent = [shift.job, getWorkplaceName(shift.workplaceId)].filter(Boolean).join(" · ");
+    summary.querySelector(".summary-meal").textContent = getShiftLabel(shift);
+    const period = shift.mealPeriod === "Double" || getWorkedPeriodLabels(shift).length > 1
+        ? "double" : getShiftLabel(shift).toLowerCase();
+    if (["lunch", "dinner", "double"].includes(period)) {
+        summary.querySelector(".summary-meal").dataset.period = period;
+    }
+    
+    // Handle incomplete badge
+    const summaryIncompleteBadge = summary.querySelector(".summary-incomplete");
+    summaryIncompleteBadge.hidden = !shift.isIncomplete;
+    
+    const summaryStatus = summary.querySelector(".summary-status");
+    const reports = Array.isArray(shift.reports) ? shift.reports : [];
+    const parts = reports.filter((report) => report.coverage === "part").length;
+    const whole = reports.some((report) => report.coverage === "whole");
+    const summaryStatusText = parts && whole
+        ? `${parts} ${parts === 1 ? "report" : "reports"} + whole-shift summary`
+        : getReportStatus(shift);
+    summaryStatus.textContent = summaryStatusText;
+    summaryStatus.hidden = !summaryStatusText;
+    summary.querySelector(".summary-hours").textContent = formatDuration(getDurationMinutes(shift));
+    summary.querySelector(".summary-sales").textContent = formatReportAmount(shift, getSalesTotal(shift), "sales");
+    summary.querySelector(".summary-tips").textContent = formatReportAmount(shift, getNetTips(shift), "tips");
+    const minutes = getDurationMinutes(shift);
+    const sales = getSalesTotal(shift);
+    const tips = getNetTips(shift);
+    summary.querySelector(".summary-hourly").textContent = hasTipReport(shift) && minutes > 0
+        ? `${formatCurrency(tips * 60 / minutes)}/hr` : "—";
+    summary.querySelector(".summary-tip-percent").textContent = hasTipReport(shift) && hasSalesReport(shift) && sales > 0
+        ? `${(tips / sales * 100).toFixed(1)}%` : "—";
+    summary.setAttribute("aria-label", `View shift details: ${summary.querySelector(".summary-date").textContent}, ${summary.querySelector(".summary-job").textContent}`);
+    card.querySelector(".card-date").textContent = formatDate(shift.date);
+    card.querySelector(".card-meal").textContent = getShiftLabel(shift);
+    
+    // Handle incomplete badge on card
+    const cardIncompleteBadge = card.querySelector(".card-incomplete");
+    cardIncompleteBadge.hidden = !shift.isIncomplete;
+    
+    // Handle missing fields display
+    const cardMissingFields = card.querySelector(".card-missing-fields");
+    if (shift.isIncomplete) {
+        cardMissingFields.textContent = getMissingFieldsText(shift);
+        cardMissingFields.hidden = false;
+    } else {
+        cardMissingFields.hidden = true;
+    }
+    
+    const reportStatus = card.querySelector(".card-report-status");
+    const reportStatusText = getReportStatus(shift);
+    reportStatus.textContent = reportStatusText;
+    reportStatus.hidden = !reportStatusText;
+    card.querySelector(".card-job").textContent = [shift.job, getWorkplaceName(shift.workplaceId)].filter(Boolean).join(" · ");
+    card.querySelector(".card-hours").textContent = formatDuration(getDurationMinutes(shift));
+    card.querySelector(".card-sales").textContent = formatReportAmount(shift, getSalesTotal(shift), "sales");
+    card.querySelector(".card-tips").textContent = formatReportAmount(shift, getNetTips(shift), "tips");
+    const autoGratuity = getAutoGratuity(shift);
+    const autoGratuityValue = card.querySelector(".card-auto-gratuity");
+    autoGratuityValue.textContent = formatCurrency(autoGratuity);
+    autoGratuityValue.parentElement.hidden = state.settings.zeroDetails === "hide" && !autoGratuity;
+    const breakdown = getFinancialBreakdown(shift);
+    Object.entries(CARD_BREAKDOWN_SELECTORS).forEach(([field, selector]) => {
+        const value = card.querySelector(selector);
+        value.textContent = formatCurrency(breakdown[field]);
+        value.parentElement.hidden = state.settings.zeroDetails === "hide" && !breakdown[field];
+    });
+    card.querySelector(".card-clock-in").textContent = formatTime(shift.clockIn);
+    card.querySelector(".card-clock-out").textContent = formatClockOut(shift);
+    const hasBreak = Boolean(shift.breakStart && shift.breakEnd);
+    const breakValue = card.querySelector(".card-break");
+    breakValue.textContent = hasBreak
+        ? `${formatTime(shift.breakStart)} - ${formatBreakEnd(shift)}`
+        : "None";
+    breakValue.parentElement.hidden = state.settings.zeroDetails === "hide" && !hasBreak;
+    const reportDetails = card.querySelector(".card-flexible-reports");
+    if (Array.isArray(shift.reports) && shift.reports.length) {
+        const list = reportDetails.querySelector("ul");
+        shift.reports.forEach((report, index) => {
+            const item = document.createElement("li");
+            const source = { mealPeriod: "Double", reports: [{ ...report, coverage: "part" }] };
+            const label = report.label || `Report ${index + 1}`;
+            const coverage = report.coverage === "whole" ? "whole shift"
+                : report.coverage === "reference" ? "reference only" : "separate period";
+            item.textContent = `${label} (${coverage}) — tips ${formatReportAmount(source, getNetTips(source), "tips")}; sales ${formatReportAmount(source, getSalesTotal(source), "sales")}`;
+            list.appendChild(item);
+        });
+        const inferred = inferMissingReport(shift.reports);
+        if (inferred) {
+            const item = document.createElement("li");
+            if (inferred.inconsistentFields.length) {
+                item.textContent = `Cannot calculate remainder: separate reports exceed the whole for ${inferred.inconsistentFields.map(formatReportFieldName).join(", ")}.`;
+            } else {
+                const source = { mealPeriod: "Double", reports: [{ ...inferred.report, coverage: "part" }] };
+                const label = inferred.period === "whole" ? "Sum of separate reports" : "Calculated remainder";
+                item.textContent = `${label} — tips ${formatReportAmount(source, getNetTips(source), "tips")}; sales ${formatReportAmount(source, getSalesTotal(source), "sales")}`;
+            }
+            list.appendChild(item);
+        }
+        reportDetails.hidden = false;
+    }
+    const notesEl = card.querySelector(".card-notes");
+    const notes = getNotes(shift);
+    if (notes.length > 0) {
+        const list = document.createElement("ul");
+        list.className = "card-note-list";
+        notes.forEach((note) => {
+            const item = document.createElement("li");
+            item.textContent = note;
+            list.appendChild(item);
+        });
+        notesEl.replaceChildren(list);
+        notesEl.hidden = false;
+    } else {
+        notesEl.replaceChildren();
+        notesEl.hidden = true;
+    }
+    return cardNode;
+}
+
+function renderPeriodSummaries() {
+    dashboardCoordinator.renderPeriodSummaries();
+}
+
+function renderPeriodSummary(container, range) {
+    const totals = window.DashboardSummary.summarizeShifts(state.shifts, range);
+    const values = [
+        ["shifts", "Shifts", String(totals.shifts)],
+        ["hours", "Hours", formatDuration(totals.hours)],
+        ["sales", "Sales", formatCurrency(totals.sales)],
+        ["tips", "Net tips", formatCurrency(totals.tips)],
+    ].filter(([key]) => state.settings.dashboard.stats[key]);
+    container.hidden = values.length === 0;
+    const fragment = document.createDocumentFragment();
+
+    values.forEach(([key, label, value]) => {
+        const metric = document.createElement("div");
+        metric.className = "period-metric";
+        metric.dataset.stat = key;
+        const metricLabel = document.createElement("span");
+        metricLabel.textContent = label;
+        const metricValue = document.createElement("strong");
+        metricValue.textContent = value;
+        metric.append(metricLabel, metricValue);
+        fragment.appendChild(metric);
+    });
+
+    container.replaceChildren(fragment);
+}
+
+function getFilteredShifts() {
+    return window.ShiftHistory.getFilteredShifts(state.shifts, {
+        fromDate: filterDateFrom.value,
+        toDate: filterDateTo.value,
+        job: filterJobSelect.value,
+        workplace: filterWorkplaceSelect.value,
+        incomplete: filterIncompleteSelect.value,
+        sortBy: sortBySelect.value,
+    });
+}
+
+function clearHistoryFilters() {
+    filterDateFrom.value = "";
+    filterDateTo.value = "";
+    filterJobSelect.value = "all";
+    filterWorkplaceSelect.value = "all";
+    filterIncompleteSelect.value = "all";
+    renderPreviousShifts();
+}
+
+function getWorkplaceName(workplaceId) {
+    return workplaceId ? state.workplaces.workplaces.find((entry) => entry.id === workplaceId)?.name || "" : "";
+}
+
+function fillFilterSelect(select, allLabel, options) {
+    const current = select.value;
+    const entries = [["all", allLabel], ...options];
+    if (current !== "all" && !entries.some(([value]) => value === current)) {
+        entries.push([current, current]);
+    }
+    select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
+    select.value = current;
+    if (select.value !== current) {
+        select.value = "all";
+    }
+}
+
+function populateFilterOptions() {
+    const { workplaces } = state.workplaces;
+    const used = new Set(state.shifts.map((shift) => shift.workplaceId).filter(Boolean));
+    fillFilterSelect(
+        filterWorkplaceSelect,
+        "All workplaces",
+        workplaces
+            .filter((entry) => !entry.archived || used.has(entry.id))
+            .map((entry) => [entry.id, entry.archived ? `${entry.name} (archived)` : entry.name])
+    );
+
+    const jobs = new Set(state.shifts.map((shift) => String(shift.job || "").trim()).filter(Boolean));
+    workplaces.forEach((entry) => entry.roles.forEach((role) => {
+        if (!role.archived) {
+            jobs.add(role.name);
+        }
+    }));
+    fillFilterSelect(filterJobSelect, "All jobs", [...jobs].sort((a, b) => a.localeCompare(b)).map((job) => [job, job]));
+}
+
+function updateFilterControls() {
+    populateFilterOptions();
+    const filters = [];
+    if (filterWorkplaceSelect.value !== "all") {
+        filters.push({
+            label: `Workplace: ${filterWorkplaceSelect.selectedOptions[0].textContent}`,
+            input: filterWorkplaceSelect,
+            empty: "all",
+        });
+    }
+    if (filterDateFrom.value) {
+        filters.push({ label: `From ${formatDate(filterDateFrom.value)}`, input: filterDateFrom, empty: "" });
+    }
+    if (filterDateTo.value) {
+        filters.push({ label: `To ${formatDate(filterDateTo.value)}`, input: filterDateTo, empty: "" });
+    }
+    if (filterJobSelect.value !== "all") {
+        filters.push({ label: `Job: ${filterJobSelect.value}`, input: filterJobSelect, empty: "all" });
+    }
+
+    const count = filters.length;
+    activeFilterCount.textContent = `${count} active`;
+    activeFilterCount.hidden = count === 0;
+    clearFiltersButton.disabled = count === 0;
+
+    const chips = filters.map(({ label, input, empty }) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "filter-chip";
+        button.setAttribute("aria-label", `Remove filter: ${label}`);
+        button.append(label, Object.assign(document.createElement("span"), {
+            textContent: "×",
+            ariaHidden: "true",
+        }));
+        button.addEventListener("click", () => {
+            input.value = empty;
+            renderPreviousShifts();
+            openHistoryFiltersButton.focus();
+        });
+        item.appendChild(button);
+        return item;
+    });
+    activeFiltersList.replaceChildren(...chips);
+    activeFiltersList.hidden = count === 0;
+}
+
+function exportShiftsCsv() {
+    const shifts = state.shifts;
+    if (shifts.length === 0) {
+        setStatus("There are no shifts to export.", true);
+        return;
+    }
+
+    const csv = window.ShiftCsv.serialize(shifts, {
+        reportPeriods, getWorkplaceName,
+    });
+    const file = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const downloadLink = document.createElement("a");
+    downloadLink.href = url;
+    downloadLink.download = window.ShiftCsv.getFilename(shifts, toLocalDateString(new Date()));
+    document.body.appendChild(downloadLink);
+    downloadLink.click();
+    downloadLink.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus(`${shifts.length} ${shifts.length === 1 ? "shift" : "shifts"} exported to CSV.`);
+}
+
+function exportBackup() {
+    let content;
+    try {
+        content = window.ShiftBackup.serializeBackup({
+            shifts: state.shifts,
+            workplaces: state.workplaces.workplaces,
+            includeWorkplaces: !workplaceRepository.writeBlocked,
+            exportedAt: new Date().toISOString(),
+            preserveRawShifts: shiftRepository.hasUnsafeNumbers,
+            rawShifts: shiftRepository.hasUnsafeNumbers ? shiftRepository.readRaw() : undefined,
+        });
+    } catch (error) {
+        console.error("Unable to export original shift data:", error);
+        setStatus("Unable to export the original saved shifts. They have not been changed.", true);
+        return;
+    }
+    downloadFile(
+        content,
+        `shift-ledger-backup-${toLocalDateString(new Date())}.json`,
+        "application/json"
+    );
+    const workplaceWarning = workplaceRepository.writeBlocked
+        ? " Saved workplaces are unavailable and were not included."
+        : "";
+    setStatus(`Backup downloaded with ${state.shifts.length} ${state.shifts.length === 1 ? "shift" : "shifts"}.${workplaceWarning}`, workplaceRepository.writeBlocked);
+}
+
+async function importBackup(event) {
+    const fileInput = event.target;
+    const file = fileInput.files[0];
+    if (!file) {
+        return;
+    }
+
+    try {
+        const { action, shifts: importedShifts, workplaces: importedWorkplaces } = window.ShiftBackup.parseBackup(
+            await file.text(),
+            {
+                hasUnsafeNumbers: hasUnsafeJsonNumbers,
+                normalizeShift: normalizeImportedShift,
+                dedupeShiftIds,
+                createReplaceAction: window.ShiftDomain.replaceShifts,
+                proposeShifts: (action) => shiftRepository.propose(action),
+                normalizeWorkplaces: window.Workplaces.normalizeData,
+            },
+        );
+        const workplaceNote = importedWorkplaces ? " and its workplaces" : "";
+        const protectedWorkplaceNote = importedWorkplaces && workplaceRepository.writeBlocked
+            ? " Your protected saved workplaces will also be replaced."
+            : "";
+        const confirmed = await showConfirmDialog(
+            "Replace your shifts?",
+            `Replace your ${state.shifts.length} saved shifts with ${importedShifts.length} shifts${workplaceNote} from this backup?${protectedWorkplaceNote}`,
+            "Restore from backup",
+            false
+        );
+        if (!confirmed) {
+            return;
+        }
+
+        let restoreResult;
+        try {
+            restoreResult = window.ShiftBackup.restoreBackup({
+                shifts: importedShifts,
+                workplaces: importedWorkplaces,
+                workplacesWriteBlocked: workplaceRepository.writeBlocked,
+                storage: localStorage,
+                workplaceStorageKey: window.Workplaces.STORAGE_KEY,
+                workplaceRecoveryKey: window.Workplaces.RECOVERY_KEY,
+                saveWorkplaces: window.Workplaces.save,
+                persistShifts: () => {
+                    shiftRepository.persist(action);
+                },
+            });
+        } catch (error) {
+            if (typeof error.workplacesWriteBlocked === "boolean") {
+                workplaceRepository.setWriteBlocked(error.workplacesWriteBlocked);
+            }
+            throw error;
+        }
+        shiftRepository.clearWriteProtection();
+        workplaceRepository.setWriteBlocked(restoreResult.workplacesWriteBlocked);
+        if (importedWorkplaces) {
+            workplaceRepository.publishRestored(importedWorkplaces);
+            renderWorkplaces();
+        }
+        renderDashboard();
+        renderPreviousShifts();
+        const workplaceWarning = workplaceRepository.writeBlocked
+            ? " Saved workplaces remain unavailable and protected."
+            : "";
+        setStatus(`Restored ${importedShifts.length} ${importedShifts.length === 1 ? "shift" : "shifts"}.${workplaceWarning}`, workplaceRepository.writeBlocked);
+    } catch (error) {
+        console.error("Unable to restore backup:", error);
+        setStatus(error instanceof SyntaxError ? "The selected backup is not valid JSON." : error.message, true);
+    } finally {
+        fileInput.value = "";
+    }
+}
+
+function showFieldError(input, errorElement, message) {
+    errorElement.textContent = message;
+    errorElement.hidden = !message;
+    if (message) {
+        input.setAttribute("aria-invalid", "true");
+    } else {
+        input.removeAttribute("aria-invalid");
+    }
+}
+
+function persistWorkplaces(data, { quiet = false } = {}) {
+    if (workplaceRepository.writeBlocked) {
+        setStatus("Workplace changes are disabled to protect saved data. Restore a compatible backup containing workplaces first.", true);
+        return false;
+    }
+    try {
+        workplaceRepository.save(data);
+        return true;
+    } catch (error) {
+        console.error("Unable to save workplaces:", error);
+        if (!quiet) {
+            setStatus("Unable to save workplaces. Your browser storage may be full.", true);
+        }
+        return false;
+    }
+}
+
+function commitWorkplaces(change) {
+    const draft = structuredClone(state.workplaces);
+    const result = change(draft);
+    if (result.error) {
+        return result;
+    }
+    if (!persistWorkplaces(draft)) {
+        return { failed: true };
+    }
+    return result;
+}
+
+function createActionButton(label, text, data, className = "ghost-button") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = text;
+    button.setAttribute("aria-label", label);
+    Object.assign(button.dataset, data);
+    return button;
+}
+
+function createItemActions(kind, entry) {
+    const actions = document.createElement("div");
+    actions.className = "item-actions";
+    const data = { kind, id: entry.id };
+    const archiveAction = entry.archived ? "unarchive" : "archive";
+    const archiveText = entry.archived ? "Unarchive" : "Archive";
+    if (kind === "workplace") {
+        actions.append(createActionButton(`Set pay period for ${entry.name}`, "Pay period", { ...data, action: "pay-period" }));
+        actions.append(createActionButton(`Set dates for ${entry.name}`, "Dates", { ...data, action: "dates" }));
+    } else {
+        actions.append(createActionButton(`Edit settings for role ${entry.name}`, "Role settings", { ...data, action: "template" }));
+    }
+    actions.append(
+        createActionButton(`Rename ${kind} ${entry.name}`, "Rename", { ...data, action: "rename" }),
+        createActionButton(`${archiveText} ${kind} ${entry.name}`, archiveText, { ...data, action: archiveAction })
+    );
+    if (!window.Workplaces.isInUse(state.shifts, kind, entry.id)) {
+        actions.append(createActionButton(`Delete ${kind} ${entry.name}`, "Delete", { ...data, action: "delete" }, "ghost-button danger-text"));
+    }
+    return actions;
+}
+
+function createArchivedPill() {
+    const pill = document.createElement("span");
+    pill.className = "pill";
+    pill.textContent = "Archived";
+    return pill;
+}
+
+function createItemSummary(text) {
+    const summary = document.createElement("span");
+    summary.className = "item-summary";
+    summary.textContent = text;
+    return summary;
+}
+
+function formatPayPeriod(payPeriod) {
+    if (!payPeriod) {
+        return "Pay period: follows your week start setting";
+    }
+    const labels = {
+        weekly: "Weekly",
+        biweekly: "Every two weeks",
+        semimonthly: "Twice a month (1st and 16th)",
+        monthly: "Monthly",
+    };
+    if (payPeriod.startDay) {
+        const day = payPeriod.startDay[0].toUpperCase() + payPeriod.startDay.slice(1);
+        return payPeriod.type === "biweekly"
+            ? `Pay period: Every two weeks, starting ${day} (reference ${formatDate(payPeriod.anchorDate)})`
+            : `Pay period: ${labels[payPeriod.type]}, starting ${day}`;
+    }
+    if (!payPeriod.anchorDate) {
+        return `Pay period: ${labels[payPeriod.type]}`;
+    }
+    return `Pay period: ${labels[payPeriod.type]}, starting ${formatDate(payPeriod.anchorDate)}`;
+}
+
+function formatWorkplaceDates(workplace) {
+    if (!workplace.startDate && !workplace.endDate) {
+        return "Workplace dates: not set";
+    }
+    return `Workplace dates: ${workplace.startDate ? formatDate(workplace.startDate) : "not set"} – ${workplace.endDate ? formatDate(workplace.endDate) : "ongoing"}`;
+}
+
+function formatTemplate(template, role, hourlyWage) {
+    const parts = [template?.mealPeriod];
+    if (template?.useTimes && (template.clockIn || template.clockOut)) {
+        parts.push(`${template.clockIn || "?"}–${template.clockOut || "?"}`);
+    }
+    if (template?.useBreak && template.breakStart) {
+        parts.push(`break ${template.breakStart}–${template.breakEnd}`);
+    }
+    if (template?.useTimes && !template.clockIn && !template.clockOut) {
+        parts.push("default times enabled");
+    }
+    if (template?.useBreak && !template.breakStart) {
+        parts.push("default break enabled");
+    }
+    const text = template ? `Template: ${parts.filter(Boolean).join(", ")}` : "No template";
+    const details = [text];
+    if (hourlyWage !== undefined) {
+        details.push(`${formatCurrency(hourlyWage)}/hr`);
+    }
+    const capabilities = window.Workplaces.getRoleCapabilities(role);
+    if (!window.Workplaces.roleHasReports(role)) {
+        details.push("No sales or tip reports");
+    } else {
+        if (!capabilities.tracksSales) {
+            details.push("No sales report");
+        }
+        if (!capabilities.receivesTips) {
+            details.push("No earned tips");
+        }
+        if (!capabilities.tipsOut) {
+            details.push("No tips paid out");
+        }
+        if (!capabilities.receivesTipOut) {
+            details.push("No tip-out received");
+        }
+    }
+    return details.join(" · ");
+}
+
+function createWorkplaceItem(workplace) {
+    const item = document.createElement("li");
+    item.className = "workplace-item";
+    item.classList.toggle("is-archived", workplace.archived);
+
+    const head = document.createElement("div");
+    head.className = "workplace-head";
+    const title = document.createElement("h3");
+    title.tabIndex = -1;
+    title.dataset.id = workplace.id;
+    title.textContent = workplace.name;
+    head.append(title);
+    if (workplace.archived) {
+        head.append(createArchivedPill());
+    }
+    head.append(createItemActions("workplace", workplace));
+
+    const summary = createItemSummary(formatPayPeriod(workplace.payPeriod));
+    const roles = document.createElement("ul");
+    roles.className = "role-list";
+    roles.setAttribute("aria-label", `Roles at ${workplace.name}`);
+    if (workplace.roles.length === 0) {
+        const empty = document.createElement("li");
+        empty.className = "role-empty";
+        empty.textContent = "No roles yet.";
+        roles.append(empty);
+    }
+    workplace.roles.forEach((role) => {
+        const roleItem = document.createElement("li");
+        roleItem.className = "role-item";
+        roleItem.classList.toggle("is-archived", role.archived);
+        const name = document.createElement("span");
+        name.className = "role-name";
+        name.textContent = role.name;
+        roleItem.append(name);
+        if (role.archived) {
+            roleItem.append(createArchivedPill());
+        }
+        roleItem.append(createItemActions("role", role), createItemSummary(formatTemplate(role.template, role, role.hourlyWage)));
+        roles.append(roleItem);
+    });
+
+    const labelSettings = document.createElement("div");
+    labelSettings.className = "workplace-label-settings";
+    const labelField = document.createElement("label");
+    labelField.className = "field workplace-label-field";
+    const labelTitle = document.createElement("span");
+    labelTitle.textContent = "Worked-period suggestions";
+    const labelInput = document.createElement("textarea");
+    labelInput.rows = 2;
+    labelInput.dataset.workplaceLabels = workplace.id;
+    labelInput.value = (workplace.labelSuggestions || []).join("\n");
+    labelInput.setAttribute("aria-label", `Worked-period suggestions at ${workplace.name}`);
+    const labelHint = document.createElement("span");
+    labelHint.className = "field-hint";
+    labelHint.textContent = "Separate labels with commas or new lines. Each can be up to 60 characters.";
+    labelField.append(labelTitle, labelInput, labelHint);
+    labelSettings.append(labelField, createActionButton(
+        `Save shift labels for ${workplace.name}`,
+        "Save labels",
+        { action: "save-labels", kind: "workplace", id: workplace.id },
+        "secondary-button"
+    ));
+
+    item.append(head, summary, createItemSummary(formatWorkplaceDates(workplace)), roles, labelSettings, createActionButton(
+        `Add role to ${workplace.name}`,
+        "Add role",
+        { action: "add-role", kind: "workplace", id: workplace.id },
+        "secondary-button"
+    ));
+    return item;
+}
+
+function renderWorkplaces(focusSelector = null) {
+    const { workplaces } = state.workplaces;
+    workplaceEmpty.hidden = workplaces.length > 0;
+    workplaceList.hidden = workplaces.length === 0;
+    workplaceList.replaceChildren(...workplaces.map(createWorkplaceItem));
+    renderWorkplaceFields();
+    renderPreviousShifts();
+    if (focusSelector) {
+        (workplaceList.querySelector(focusSelector) || document.getElementById("add-workplace")).focus();
+    }
+}
+
+function askForName({ title, hint, value = "", submitLabel, validate }) {
+    return new Promise((resolve) => {
+        document.getElementById("name-dialog-title").textContent = title;
+        document.getElementById("name-dialog-hint").textContent = hint;
+        document.getElementById("submit-name").textContent = submitLabel;
+        nameInput.value = value;
+        showFieldError(nameInput, nameError, "");
+
+        const finish = (result) => {
+            if (!nameDialog.open && !finish.pending) {
+                return;
+            }
+            finish.pending = false;
+            nameForm.removeEventListener("submit", onSubmit);
+            nameDialog.removeEventListener("close", onClose);
+            cancelButton.removeEventListener("click", onClose);
+            if (nameDialog.open) {
+                nameDialog.close();
+            }
+            resolve(result);
+        };
+        const onSubmit = (event) => {
+            event.preventDefault();
+            const problem = validate(nameInput.value);
+            showFieldError(nameInput, nameError, problem);
+            if (problem) {
+                nameInput.focus();
+                return;
+            }
+            finish(window.Workplaces.cleanName(nameInput.value));
+        };
+        const onClose = () => finish(null);
+        const cancelButton = document.getElementById("cancel-name");
+        finish.pending = true;
+        nameForm.addEventListener("submit", onSubmit);
+        nameDialog.addEventListener("close", onClose);
+        cancelButton.addEventListener("click", onClose);
+        nameDialog.showModal();
+        nameInput.focus();
+        nameInput.select();
+    });
+}
+
+function runFormDialog({ dialog, form, cancelButton, onOpen, onSubmit }) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            form.removeEventListener("submit", submit);
+            dialog.removeEventListener("close", cancel);
+            cancelButton.removeEventListener("click", cancel);
+            if (dialog.open) {
+                dialog.close();
+            }
+            resolve(value);
+        };
+        const cancel = () => finish(null);
+        const submit = (event) => {
+            event.preventDefault();
+            const outcome = onSubmit();
+            if (outcome !== undefined) {
+                finish(outcome);
+            }
+        };
+        form.addEventListener("submit", submit);
+        dialog.addEventListener("close", cancel);
+        cancelButton.addEventListener("click", cancel);
+        onOpen();
+        dialog.showModal();
+    });
+}
+
+function showDialogError(element, message) {
+    element.textContent = message;
+    element.hidden = !message;
+}
+
+function updateTemplateDefaultFields(event) {
+    const useTimes = document.getElementById("template-use-times").checked;
+    const useBreak = document.getElementById("template-use-break").checked;
+    document.getElementById("template-time-fields").hidden = !useTimes;
+    document.getElementById("template-break-fields").hidden = !useBreak;
+    if (event?.target?.id === "template-use-times" && !useTimes) {
+        ["template-clock-in", "template-clock-out"].forEach((id) => {
+            document.getElementById(id).value = "";
+        });
+    }
+    if (event?.target?.id === "template-use-break" && !useBreak) {
+        ["template-break-start", "template-break-end"].forEach((id) => {
+            document.getElementById(id).value = "";
+        });
+    }
+}
+
+function askForTemplate(role) {
+    const inputs = {
+        mealPeriod: document.getElementById("template-meal-period"),
+        clockIn: document.getElementById("template-clock-in"),
+        clockOut: document.getElementById("template-clock-out"),
+        breakStart: document.getElementById("template-break-start"),
+        breakEnd: document.getElementById("template-break-end"),
+    };
+    const errorElement = document.getElementById("template-error");
+    const useTimesInput = document.getElementById("template-use-times");
+    const useBreakInput = document.getElementById("template-use-break");
+    const capabilityInputs = {
+        tracksSales: document.getElementById("template-tracks-sales"),
+        receivesTips: document.getElementById("template-receives-tips"),
+        tipsOut: document.getElementById("template-tips-out"),
+        receivesTipOut: document.getElementById("template-receives-tip-out"),
+    };
+    const capabilities = window.Workplaces.getRoleCapabilities(role);
+    const hourlyWageInput = document.getElementById("template-hourly-wage");
+    return runFormDialog({
+        dialog: document.getElementById("template-dialog"),
+        form: document.getElementById("template-form"),
+        cancelButton: document.getElementById("cancel-template"),
+        onOpen: () => {
+            document.getElementById("template-dialog-title").textContent = `Role settings for ${role.name}`;
+            Object.entries(inputs).forEach(([key, input]) => {
+                input.value = role.template?.[key] || "";
+            });
+            useTimesInput.checked = role.template?.useTimes ?? Boolean(role.template?.clockIn || role.template?.clockOut);
+            useBreakInput.checked = role.template?.useBreak ?? Boolean(role.template?.breakStart || role.template?.breakEnd);
+            updateTemplateDefaultFields();
+            hourlyWageInput.value = role.hourlyWage === undefined ? "" : String(role.hourlyWage);
+            hourlyWageInput.removeAttribute("aria-invalid");
+            showDialogError(errorElement, "");
+            Object.entries(capabilityInputs).forEach(([name, input]) => {
+                input.checked = capabilities[name];
+            });
+            inputs.mealPeriod.focus();
+        },
+        onSubmit: () => {
+            const value = Object.fromEntries([
+                ...Object.entries(inputs).map(([key, input]) => [key, input.value]),
+                ["useTimes", useTimesInput.checked],
+                ["useBreak", useBreakInput.checked],
+            ]);
+            const check = window.Workplaces.setTemplate(structuredClone(state.workplaces), role.id, value);
+            if (check.error) {
+                showDialogError(errorElement, check.error);
+                return undefined;
+            }
+            const wageCheck = window.Workplaces.setHourlyWage(
+                structuredClone(state.workplaces),
+                role.id,
+                hourlyWageInput.value
+            );
+            if (wageCheck.error) {
+                showDialogError(errorElement, wageCheck.error);
+                hourlyWageInput.setAttribute("aria-invalid", "true");
+                hourlyWageInput.focus();
+                return undefined;
+            }
+            return {
+                value: Object.values(value).some(Boolean) ? value : null,
+                capabilities: Object.fromEntries(Object.entries(capabilityInputs).map(([name, input]) => [
+                    name,
+                    input.checked,
+                ])),
+                hourlyWage: hourlyWageInput.value === "" ? null : Number(hourlyWageInput.value),
+            };
+        },
+    });
+}
+
+function askForPayPeriod(workplace) {
+    const typeInput = document.getElementById("pay-period-type");
+    const startDayInput = document.getElementById("pay-period-start-day");
+    const startDayField = document.getElementById("pay-period-start-day-field");
+    const anchorInput = document.getElementById("pay-period-anchor");
+    const anchorField = document.getElementById("pay-period-anchor-field");
+    const errorElement = document.getElementById("pay-period-error");
+    return runFormDialog({
+        dialog: document.getElementById("pay-period-dialog"),
+        form: document.getElementById("pay-period-form"),
+        cancelButton: document.getElementById("cancel-pay-period"),
+        onOpen: () => {
+            document.getElementById("pay-period-dialog-title").textContent = `Pay period for ${workplace.name}`;
+            typeInput.value = workplace.payPeriod?.type || "";
+            startDayInput.value = workplace.payPeriod?.startDay || state.settings.weekStartsOn;
+            anchorInput.value = workplace.payPeriod?.anchorDate || "";
+            updatePayPeriodFields(typeInput, startDayField, anchorField);
+            showDialogError(errorElement, "");
+            [typeInput, startDayInput, anchorInput].forEach((input) => input.removeAttribute("aria-invalid"));
+            typeInput.focus();
+        },
+        onSubmit: () => {
+            const value = typeInput.value
+                ? {
+                    type: typeInput.value,
+                    startDay: startDayInput.value,
+                    ...(typeInput.value === "biweekly" ? { anchorDate: anchorInput.value } : {}),
+                }
+                : null;
+            const check = window.Workplaces.setPayPeriod(structuredClone(state.workplaces), workplace.id, value);
+            if (check.error) {
+                showDialogError(errorElement, check.error);
+                if (typeInput.value === "biweekly") {
+                    anchorInput.setAttribute("aria-invalid", "true");
+                    anchorInput.focus();
+                } else {
+                    startDayInput.setAttribute("aria-invalid", "true");
+                    startDayInput.focus();
+                }
+                return undefined;
+            }
+            return { value };
+        },
+    });
+}
+
+function updatePayPeriodFields(
+    typeInput = document.getElementById("pay-period-type"),
+    startDayField = document.getElementById("pay-period-start-day-field"),
+    anchorField = document.getElementById("pay-period-anchor-field")
+) {
+    const needsStartDay = ["weekly", "biweekly"].includes(typeInput.value);
+    startDayField.hidden = !needsStartDay;
+    anchorField.hidden = typeInput.value !== "biweekly";
+}
+
+function updateSetupPayPeriodFields() {
+    const needsStartDay = ["weekly", "biweekly"].includes(setupPayPeriodType.value);
+    setupPayPeriodStartDayField.hidden = !needsStartDay;
+    setupPayPeriodAnchorField.hidden = setupPayPeriodType.value !== "biweekly";
+}
+
+function askForWorkplaceDates(workplace) {
+    const startDateInput = document.getElementById("workplace-start-date");
+    const endDateInput = document.getElementById("workplace-end-date");
+    const errorElement = document.getElementById("workplace-dates-error");
+    return runFormDialog({
+        dialog: document.getElementById("workplace-dates-dialog"),
+        form: document.getElementById("workplace-dates-form"),
+        cancelButton: document.getElementById("cancel-workplace-dates"),
+        onOpen: () => {
+            document.getElementById("workplace-dates-title").textContent = `Dates for ${workplace.name}`;
+            startDateInput.value = workplace.startDate || "";
+            endDateInput.value = workplace.endDate || "";
+            showDialogError(errorElement, "");
+            [startDateInput, endDateInput].forEach((input) => input.removeAttribute("aria-invalid"));
+            startDateInput.focus();
+        },
+        onSubmit: () => {
+            const value = { startDate: startDateInput.value, endDate: endDateInput.value };
+            const check = window.Workplaces.setDates(structuredClone(state.workplaces), workplace.id, value);
+            if (check.error) {
+                showDialogError(errorElement, check.error);
+                endDateInput.setAttribute("aria-invalid", "true");
+                endDateInput.focus();
+                return undefined;
+            }
+            return { value };
+        },
+    });
+}
+
+async function handleWorkplaceAction(event) {
+    const button = event.target.closest("button[data-action]");
+    if (!button) {
+        return;
+    }
+
+    const { action, kind, id } = button.dataset;
+    const found = window.Workplaces.locate(state.workplaces, kind, id);
+    if (!found) {
+        return;
+    }
+    const entry = found.item;
+    const focusSelector = (nextAction) => `button[data-action="${nextAction}"][data-kind="${kind}"][data-id="${id}"]`;
+    let result;
+    let message;
+    let nextFocus = focusSelector(action);
+
+    if (action === "add-role") {
+        const added = await askForRoles(entry);
+        if (added === null) {
+            button.focus();
+            return;
+        }
+        result = commitWorkplaces((draft) => {
+            let last = {};
+            for (const name of added.names) {
+                last = window.Workplaces.addRole(draft, id, name);
+                if (last.error) {
+                    return last;
+                }
+            }
+            return last;
+        });
+        message = added.names.length === 1
+            ? `Added role “${added.names[0]}” to ${entry.name}.`
+            : `Added ${added.names.length} roles to ${entry.name}.`;
+    } else if (action === "rename") {
+        const name = await askForName({
+            title: `Rename ${kind}`,
+            hint: "Past shifts keep the name they were saved with. The new name appears on future shifts.",
+            value: entry.name,
+            submitLabel: "Save name",
+            validate: (value) => window.Workplaces.validateName(value, found.siblings, kind, id),
+        });
+        if (name === null) {
+            button.focus();
+            return;
+        }
+        result = commitWorkplaces((draft) => window.Workplaces.rename(draft, kind, id, name));
+        message = `Renamed to “${name}”.`;
+    } else if (action === "template") {
+        const roleSettings = await askForTemplate(entry);
+        if (roleSettings === null) {
+            button.focus();
+            return;
+        }
+        result = commitWorkplaces((draft) => {
+            const saved = window.Workplaces.setTemplate(draft, id, roleSettings.value);
+            if (saved.error) {
+                return saved;
+            }
+            const wage = window.Workplaces.setHourlyWage(draft, id, roleSettings.hourlyWage);
+            return wage.error ? wage : window.Workplaces.setRoleCapabilities(draft, id, roleSettings.capabilities);
+        });
+        message = `Saved role settings for ${entry.name}.`;
+    } else if (action === "pay-period") {
+        const payPeriod = await askForPayPeriod(entry);
+        if (payPeriod === null) {
+            button.focus();
+            return;
+        }
+        result = commitWorkplaces((draft) => window.Workplaces.setPayPeriod(draft, id, payPeriod.value));
+        message = `Saved the pay period for ${entry.name}.`;
+    } else if (action === "dates") {
+        const dates = await askForWorkplaceDates(entry);
+        if (dates === null) {
+            button.focus();
+            return;
+        }
+        result = commitWorkplaces((draft) => window.Workplaces.setDates(draft, id, dates.value));
+        message = `Saved dates for ${entry.name}.`;
+    } else if (action === "save-labels") {
+        const labelInput = button.closest(".workplace-item").querySelector("[data-workplace-labels]");
+        const parsed = window.Workplaces.parseLabelSuggestions(labelInput.value);
+        if (parsed.error) {
+            setStatus(parsed.error, true);
+            labelInput.focus();
+            return;
+        }
+        result = commitWorkplaces((draft) => window.Workplaces.setLabelSuggestions(draft, id, parsed.labels));
+        message = `Saved shift labels for ${entry.name}.`;
+    } else if (action === "archive" || action === "unarchive") {
+        const archived = action === "archive";
+        result = commitWorkplaces((draft) => window.Workplaces.setArchived(draft, kind, id, archived));
+        message = archived
+            ? `Archived ${kind} “${entry.name}”. Past shifts keep it, and it won't be offered for new shifts.`
+            : `Unarchived ${kind} “${entry.name}”.`;
+        nextFocus = focusSelector(archived ? "unarchive" : "archive");
+    } else if (action === "delete") {
+        const confirmed = await showConfirmDialog(
+            `Delete ${kind}?`,
+            `Delete the ${kind} "${entry.name}"? It has no saved shifts. This can't be undone.`,
+            "Delete",
+            true
+        );
+        if (!confirmed) {
+            return;
+        }
+        result = commitWorkplaces((draft) => window.Workplaces.remove(draft, kind, id, state.shifts));
+        message = `Deleted ${kind} "${entry.name}".`;
+        nextFocus = null;
+    } else {
+        return;
+    }
+
+    if (result.error) {
+        setStatus(result.error, true);
+        return;
+    }
+    if (result.failed) {
+        return;
+    }
+    renderWorkplaces(nextFocus || "h3");
+    setStatus(message);
+}
+
+function openWorkplaceSetup(options) {
+    if (setupDialog.open) {
+        return;
+    }
+    if (workplaceRepository.writeBlocked) {
+        setStatus("Workplace changes are disabled to protect saved data. Restore a compatible backup containing workplaces first.", true);
+        return;
+    }
+    const firstRun = options?.firstRun === true;
+    setupFirstRun = firstRun;
+    setupReturnToShift = options?.returnToShift === true;
+    document.getElementById("skip-workplace-setup").textContent = firstRun ? "Skip for now" : "Cancel";
+    document.getElementById("workplace-setup-title").textContent = firstRun ? "Set up your workplace" : "Add a workplace";
+    document.getElementById("workplace-setup-text").textContent = firstRun
+        ? "Tell Shift Ledger where you work and choose its pay period so shifts can be grouped by workplace and role. You can change these later in Settings, or skip setup for now."
+        : "Add a workplace, choose its pay period, and add any roles you have there. You can change these later in Settings.";
+    document.getElementById("save-workplace-setup").textContent = firstRun ? "Save and continue" : "Add workplace";
+    const jobs = firstRun ? window.Workplaces.distinctJobs(state.shifts) : [];
+    setupSaved = false;
+    setupWorkplaceName.value = "";
+    setupPayPeriodType.value = "";
+    setupPayPeriodStartDay.value = state.settings.weekStartsOn;
+    setupPayPeriodAnchor.value = "";
+    setupWorkplaceStartDate.value = "";
+    setupWorkplaceEndDate.value = "";
+    updateSetupPayPeriodFields();
+    showFieldError(setupPayPeriodType, setupPayPeriodError, "");
+    setupPayPeriodAnchor.removeAttribute("aria-invalid");
+    showDialogError(setupWorkplaceDatesError, "");
+    fillRoleList(setupRoles, jobs);
+    document.getElementById("setup-roles-hint").textContent = firstRun && jobs.length
+        ? "These came from your saved shifts, and shifts with matching jobs will be linked to them. Press Enter for the next role."
+        : "Add each role you work, for example Server or Bartender. Press Enter for the next role. You can add more later.";
+    showFieldError(setupWorkplaceName, document.getElementById("setup-workplace-error"), "");
+    document.getElementById("setup-roles-error").hidden = true;
+    setupDialog.showModal();
+    setupWorkplaceName.focus();
+}
+
+function addRoleRow(list, value = "", { focus = false, after = null } = {}) {
+    const row = document.createElement("li");
+    row.className = "note-row";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "note-input";
+    input.value = value;
+    input.maxLength = window.Workplaces.MAX_NAME_LENGTH;
+    input.autocomplete = "off";
+    input.placeholder = "Add a role";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "ghost-button note-remove";
+    remove.textContent = "✕";
+    row.append(input, remove);
+    if (after) {
+        after.after(row);
+    } else {
+        list.appendChild(row);
+    }
+    labelRoleRows(list);
+    if (focus) {
+        input.focus();
+    }
+}
+
+function labelRoleRows(list) {
+    list.querySelectorAll(".note-row").forEach((row, index) => {
+        row.querySelector(".note-input").setAttribute("aria-label", `Role ${index + 1}`);
+        row.querySelector(".note-remove").setAttribute("aria-label", `Remove role ${index + 1}`);
+    });
+}
+
+function removeRoleRow(list, row, { focusPrevious = false } = {}) {
+    const rows = [...list.querySelectorAll(".note-row")];
+    if (rows.length === 1) {
+        const input = row.querySelector(".note-input");
+        input.value = "";
+        input.focus();
+        return;
+    }
+    const index = rows.indexOf(row);
+    const neighbor = (focusPrevious || index === rows.length - 1 ? rows[index - 1] : rows[index + 1]) || rows[index + 1] || rows[index - 1];
+    row.remove();
+    labelRoleRows(list);
+    neighbor.querySelector(".note-input").focus();
+}
+
+function wireRoleList(list, addButton) {
+    addButton.addEventListener("click", () => {
+        const blank = [...list.querySelectorAll(".note-input")].find((input) => input.value.trim() === "");
+        if (blank) {
+            blank.focus();
+        } else {
+            addRoleRow(list, "", { focus: true });
+        }
+    });
+    list.addEventListener("click", (event) => {
+        const button = event.target.closest(".note-remove");
+        if (button) {
+            removeRoleRow(list, button.closest(".note-row"));
+        }
+    });
+    list.addEventListener("keydown", (event) => {
+        const input = event.target;
+        if (!input.classList.contains("note-input")) {
+            return;
+        }
+        const row = input.closest(".note-row");
+        if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            if (input.value.trim() !== "") {
+                addRoleRow(list, "", { focus: true, after: row });
+            }
+        } else if (event.key === "Backspace" && input.value === "" && list.children.length > 1) {
+            event.preventDefault();
+            removeRoleRow(list, row, { focusPrevious: true });
+        }
+    });
+}
+
+function fillRoleList(list, values) {
+    list.replaceChildren();
+    (values.length > 0 ? values : [""]).forEach((value) => addRoleRow(list, value));
+}
+
+function readRoleList(list) {
+    return [...list.querySelectorAll(".note-input")].map((input) => input.value);
+}
+
+function askForRoles(workplace) {
+    const list = document.getElementById("add-roles-list");
+    const errorElement = document.getElementById("add-roles-error");
+    return runFormDialog({
+        dialog: document.getElementById("add-roles-dialog"),
+        form: document.getElementById("add-roles-form"),
+        cancelButton: document.getElementById("cancel-add-roles"),
+        onOpen: () => {
+            document.getElementById("add-roles-title").textContent = `Add roles to ${workplace.name}`;
+            fillRoleList(list, []);
+            showDialogError(errorElement, "");
+            list.querySelector(".note-input").focus();
+        },
+        onSubmit: () => {
+            const parsed = window.Workplaces.parseRoleNames(readRoleList(list).join("\n"));
+            const taken = parsed.names
+                .map((name) => window.Workplaces.validateName(name, workplace.roles, "role"))
+                .find(Boolean);
+            const error = parsed.error || taken || (parsed.names.length === 0 ? "Enter at least one role." : "");
+            if (error) {
+                showDialogError(errorElement, error);
+                return undefined;
+            }
+            return { names: parsed.names };
+        },
+    });
+}
+
+function handleSetupClose() {
+    if (!setupFirstRun || setupSaved || state.workplaces.setupDismissed) {
+        return;
+    }
+    const draft = structuredClone(state.workplaces);
+    draft.setupDismissed = true;
+    persistWorkplaces(draft, { quiet: true });
+}
+
+function handleSetupSubmit(event) {
+    event.preventDefault();
+    const returnToShift = setupReturnToShift;
+    const nameProblem = window.Workplaces.validateName(setupWorkplaceName.value, state.workplaces.workplaces, "workplace");
+    const roleInputs = [...setupRoles.querySelectorAll(".note-input")];
+    const roles = window.Workplaces.parseRoleNames(roleInputs.map((input) => input.value).join("\n"));
+    showFieldError(setupWorkplaceName, document.getElementById("setup-workplace-error"), nameProblem);
+    const rolesError = document.getElementById("setup-roles-error");
+    rolesError.textContent = roles.error;
+    rolesError.hidden = !roles.error;
+    showFieldError(setupPayPeriodType, setupPayPeriodError, "");
+    setupPayPeriodAnchor.removeAttribute("aria-invalid");
+    showDialogError(setupWorkplaceDatesError, "");
+    setupWorkplaceStartDate.removeAttribute("aria-invalid");
+    setupWorkplaceEndDate.removeAttribute("aria-invalid");
+    if (nameProblem || roles.error) {
+        (nameProblem ? setupWorkplaceName : roleInputs[0]).focus();
+        return;
+    }
+
+    const draft = structuredClone(state.workplaces);
+    const { item: workplace } = window.Workplaces.addWorkplace(draft, setupWorkplaceName.value);
+    const payPeriod = setupPayPeriodType.value
+        ? {
+            type: setupPayPeriodType.value,
+            startDay: setupPayPeriodStartDay.value,
+            ...(setupPayPeriodType.value === "biweekly" ? { anchorDate: setupPayPeriodAnchor.value } : {}),
+        }
+        : null;
+    const payPeriodResult = window.Workplaces.setPayPeriod(draft, workplace.id, payPeriod);
+    if (payPeriodResult.error) {
+        showFieldError(setupPayPeriodType, setupPayPeriodError, payPeriodResult.error);
+        if (["weekly", "biweekly"].includes(setupPayPeriodType.value)) {
+            setupPayPeriodAnchor.setAttribute("aria-invalid", "true");
+            setupPayPeriodAnchor.focus();
+        } else {
+            setupPayPeriodType.focus();
+        }
+        return;
+    }
+    const workplaceDates = {
+        startDate: setupWorkplaceStartDate.value,
+        endDate: setupWorkplaceEndDate.value,
+    };
+    const datesResult = window.Workplaces.setDates(draft, workplace.id, workplaceDates);
+    if (datesResult.error) {
+        showDialogError(setupWorkplaceDatesError, datesResult.error);
+        setupWorkplaceEndDate.setAttribute("aria-invalid", "true");
+        setupWorkplaceEndDate.focus();
+        return;
+    }
+    roles.names.forEach((name) => window.Workplaces.addRole(draft, workplace.id, name));
+    draft.setupDismissed = true;
+    if (!persistWorkplaces(draft)) {
+        return;
+    }
+    setupSaved = true;
+
+    let linkedCount = 0;
+    let linkProblem = false;
+    if (setupFirstRun) {
+        // Link existing shifts only after keeping an untouched copy of the originals.
+        const { shifts: linked, changed } = window.Workplaces.linkShifts(state.shifts, workplace);
+        if (changed > 0) {
+            if (shiftRepository.writeBlocked) {
+                linkProblem = true;
+            } else {
+                try {
+                    workplaceShiftLinking.persistLinkedShifts(linked);
+                    linkedCount = changed;
+                } catch (error) {
+                    console.error("Unable to link saved shifts to the new workplace:", error);
+                    linkProblem = true;
+                }
+            }
+        }
+    }
+
+    setupDialog.close();
+    renderWorkplaces(returnToShift ? null : "h3");
+    if (returnToShift && appNavigation.currentView === "new-shift") {
+        fields.workplace.value = workplace.id;
+        fields.workplace.dataset.previousValue = workplace.id;
+        renderRoleOptions();
+        const role = workplace.roles.find((entry) => !entry.archived);
+        if (role) {
+            fields.role.value = role.id;
+            fields.role.dispatchEvent(new Event("change", { bubbles: true }));
+            fields.role.focus();
+        } else {
+            fields.workplace.focus();
+        }
+    }
+    setupReturnToShift = false;
+    const roleCount = roles.names.length;
+    const status = [
+        `${setupFirstRun ? "Created" : "Added"} workplace “${workplace.name}”${roleCount ? ` with ${roleCount} ${roleCount === 1 ? "role" : "roles"}` : ""}.`,
+        linkedCount ? `Linked ${linkedCount} saved ${linkedCount === 1 ? "shift" : "shifts"} to its roles.` : "",
+        linkProblem ? "Your saved shifts could not be linked, so they were left unchanged." : "",
+    ].filter(Boolean).join(" ");
+    setStatus(status, linkProblem);
+}
+
+function clearAllShifts() {
+    if (state.shifts.length === 0) {
+        setStatus("There are no shifts to delete.");
+        return;
+    }
+    showConfirmDialog(
+        "Delete all shifts?",
+        `Permanently delete all ${state.shifts.length} saved shifts? Export a backup first if you may need these records.`,
+        "Delete all",
+        true
+    ).then((confirmed) => {
+        if (!confirmed) {
+            return;
+        }
+
+        try {
+            shiftRepository.persist(window.ShiftDomain.replaceShifts([]), () => shiftStorage.delete(STORAGE_KEY));
+            shiftRepository.clearWriteProtection();
+            renderDashboard();
+            renderPreviousShifts();
+            setStatus("All shifts have been deleted.");
+        } catch (error) {
+            console.error("Unable to delete saved shifts:", error);
+            setStatus("Unable to delete saved shifts from this browser.", true);
+        }
+    });
+}
+
+function downloadFile(content, fileName, contentType) {
+    const file = new Blob([content], { type: `${contentType};charset=utf-8` });
+    const url = URL.createObjectURL(file);
+    const downloadLink = document.createElement("a");
+    downloadLink.href = url;
+    downloadLink.download = fileName;
+    document.body.appendChild(downloadLink);
+    downloadLink.click();
+    downloadLink.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function createEmptyState(message) {
+    const emptyState = document.createElement("p");
+    emptyState.className = "empty-state";
+    emptyState.textContent = message;
+    return emptyState;
+}
+
+function commitShiftAction(action) {
+    if (shiftRepository.writeBlocked) {
+        setStatus("Shifts cannot be saved until the storage problem is resolved or a backup is restored.", true);
+        return false;
+    }
+    let writeFailed = false;
+    try {
+        shiftRepository.persist(action, (shifts) => {
+            try {
+                shiftStorage.write(STORAGE_KEY, shifts);
+            } catch (error) {
+                writeFailed = true;
+                throw error;
+            }
+        });
+    } catch (error) {
+        if (!writeFailed) throw error;
+        console.error("Unable to save shifts:", error);
+        setStatus("Unable to save locally. Your browser storage may be full.", true);
+        return false;
+    }
+    return true;
+}
+
+function formatDuration(totalMinutes) {
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return `${hours}h ${minutes}m`;
+}
+
+function addFlexibleReport(id) {
+    if (!id) {
+        do {
+            id = `generic-${createShiftId()}`;
+        } while ([...flexibleReportList.children].some((node) => node.dataset.reportPeriod === id));
+    }
+    const node = doubleReportTemplate.content.firstElementChild.cloneNode(true);
+    node.dataset.reportPeriod = id;
+    const header = document.createElement("div");
+    const label = document.createElement("label");
+    label.className = "field";
+    label.innerHTML = '<span>Report label (optional)</span><input type="text" data-report-field="label" placeholder="e.g. Breakfast">';
+    const presets = document.createElement("div");
+    presets.className = "report-label-presets";
+    ["Lunch", "Dinner", "Bar", "Whole Shift"].forEach((value) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary-button";
+        button.dataset.reportPreset = value;
+        button.textContent = value;
+        presets.appendChild(button);
+    });
+    const coverage = document.createElement("label");
+    coverage.className = "field";
+    coverage.hidden = true;
+    coverage.innerHTML = '<span>Report covers</span><select data-report-field="coverage"><option value="part">One separate period</option><option value="whole">The whole shift</option><option value="reference">Reference only (not counted)</option></select>';
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary-button";
+    remove.dataset.removeReport = "";
+    remove.textContent = "Remove report";
+    const availability = document.createElement("div");
+    availability.hidden = true;
+    availability.innerHTML = '<label data-role-capability="tipReport"><input type="checkbox" data-report-field="noTips"> No tip report</label> <label data-role-capability="tracksSales"><input type="checkbox" data-report-field="noSales"> No sales report</label><input type="checkbox" data-report-field="afterWhole">';
+    const strict = document.createElement("label");
+    strict.dataset.strictWholeControl = "";
+    strict.innerHTML = '<input type="checkbox" data-report-field="strictWhole"> Use only this report for totals, even if sales or tips are missing';
+    strict.hidden = true;
+    header.append(label, presets, coverage, availability, strict);
+    node.querySelector(".double-report-toggle").replaceWith(header);
+    node.querySelector("[data-report-fields]").disabled = false;
+    const editor = document.createElement("div");
+    editor.className = "report-editor";
+    const editorHead = document.createElement("div");
+    editorHead.className = "report-editor-head";
+    const title = document.createElement("h4");
+    title.textContent = "Enter numbers";
+    editorHead.append(title, remove);
+    const toggles = document.createElement("div");
+    toggles.className = "report-inclusion";
+    toggles.innerHTML = '<label data-role-capability="tipReport"><input type="checkbox" data-include-report="tips" checked> Include Tips</label><label data-role-capability="tracksSales"><input type="checkbox" data-include-report="sales" checked> Include Sales</label>';
+    const fieldset = node.querySelector("[data-report-fields]");
+    fieldset.querySelectorAll('input[type="number"]').forEach((input) => {
+        input.inputMode = "decimal";
+        const wrapper = document.createElement("span");
+        wrapper.className = "currency-input";
+        const prefix = document.createElement("span");
+        prefix.setAttribute("aria-hidden", "true");
+        prefix.textContent = "$";
+        input.before(wrapper);
+        wrapper.append(prefix, input);
+    });
+    const entry = document.createElement("div");
+    entry.dataset.reportEntry = "";
+    entry.append(editorHead, header, toggles, fieldset);
+    const next = document.createElement("button");
+    next.type = "button";
+    next.dataset.reportNext = "";
+    next.className = "primary-button";
+    next.textContent = "Next";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.dataset.reportCancel = "";
+    cancel.className = "ghost-button";
+    cancel.textContent = "Cancel";
+    entry.append(next, cancel);
+    const scope = document.createElement("div");
+    scope.dataset.reportScope = "";
+    scope.hidden = true;
+    scope.innerHTML = `<h4>How should we count this report?</h4>
+        <label><input type="radio" value="part"> <strong>Add to my earlier shift</strong><br><span>This slip is only for the period I just worked.</span></label>
+        <label><input type="radio" value="whole"> <strong>Replace my earlier shift</strong><br><span>This slip is a combined total for the whole day.</span></label>
+        <label data-reference-choice hidden><input type="radio" value="reference"> <strong>Keep as reference</strong><br><span>This report is saved but not counted.</span></label>
+        <p data-scope-note role="status"></p>
+        <button type="button" class="secondary-button" data-scope-back>Back</button>
+        <button type="button" class="primary-button" data-scope-next>Preview</button>`;
+    scope.querySelectorAll('input[type="radio"]').forEach((input) => { input.name = `scope-${id}`; });
+    editor.append(entry, scope);
+    const summary = document.createElement("div");
+    summary.className = "report-summary";
+    summary.innerHTML = '<strong data-report-summary></strong><button type="button" class="secondary-button" data-edit-report>Edit</button>';
+    node.append(summary, editor);
+    editor.hidden = true;
+    flexibleReportList.appendChild(node);
+    updateFlexibleReportNames();
+    return node;
+}
+
+function updateFlexibleReportNames() {
+    [...flexibleReportList.children].forEach((node, index) => {
+        node.setAttribute("aria-label", `Report ${index + 1}`);
+        node.querySelector("[data-remove-report]").setAttribute("aria-label", `Remove report ${index + 1}`);
+        const label = node.querySelector('[data-report-field="label"]').value.trim();
+        node.querySelector("[data-report-summary]").textContent = label || `Report ${index + 1}`;
+    });
+}
+
+function applyReportCoverage(selectedNode, coverage) {
+    const nodes = [...flexibleReportList.children];
+    const reports = nodes.map((node) => ({
+        coverage: node.querySelector('[data-report-field="coverage"]').value,
+        afterWhole: node.querySelector('[data-report-field="afterWhole"]').checked,
+        strictWhole: node.querySelector('[data-report-field="strictWhole"]').checked,
+    }));
+    const updated = window.ShiftReportSerialization.selectCoverage(reports, nodes.indexOf(selectedNode), coverage);
+    nodes.forEach((node, index) => {
+        node.querySelector('[data-report-field="coverage"]').value = updated[index].coverage;
+        node.querySelector('[data-report-field="afterWhole"]').checked = updated[index].afterWhole;
+        node.querySelector('[data-report-field="strictWhole"]').checked = updated[index].strictWhole;
+    });
+}
+
+function openReportEditor(node, isNew) {
+    const active = flexibleReportList.querySelector(".report-editor:not([hidden])");
+    if (active && active !== node.querySelector(".report-editor")) {
+        setStatus("Finish or cancel the current report first.", true);
+        return;
+    }
+    const controls = [...node.querySelectorAll("[data-report-field]")];
+    reportEditorSnapshots.set(node, {
+        isNew,
+        values: controls.map((control) => control.type === "checkbox" ? control.checked : control.value),
+    });
+    node.querySelector(".report-summary").hidden = true;
+    node.querySelector(".report-editor").hidden = false;
+    node.querySelector("[data-report-entry]").hidden = false;
+    node.querySelector("[data-report-scope]").hidden = true;
+    node.querySelector("[data-reference-choice]").hidden =
+        node.querySelector('[data-report-field="coverage"]').value !== "reference";
+    node.querySelectorAll("[data-report-scope] input").forEach((input) => { input.checked = false; });
+    node.querySelector("[data-remove-report]").hidden = isNew;
+    const continuingGuidedEntry = entryMode === "guided" && !getEditingShift() && !guidedStep.review;
+    node.querySelector("[data-report-next]").textContent = continuingGuidedEntry ? "Continue" : "Next";
+    node.querySelector("[data-scope-next]").textContent = continuingGuidedEntry ? "Continue" : "Preview";
+    document.getElementById("add-flexible-report").disabled = true;
+    updateFlexibleReportInputs();
+    node.querySelector('[data-report-field="label"]').focus();
+}
+
+function closeReportEditor(node, cancel = false) {
+    const snapshot = reportEditorSnapshots.get(node);
+    if (cancel && snapshot?.isNew) {
+        node.remove();
+    } else {
+        if (cancel && snapshot) {
+            node.querySelectorAll("[data-report-field]").forEach((control, index) => {
+                if (control.type === "checkbox") control.checked = snapshot.values[index];
+                else control.value = snapshot.values[index];
+            });
+        }
+        node.querySelector(".report-editor").hidden = true;
+        node.querySelector(".report-summary").hidden = false;
+    }
+    reportEditorSnapshots.delete(node);
+    document.getElementById("add-flexible-report").disabled = false;
+    updateFlexibleReportNames();
+    updateFlexibleReportInputs();
+    updateFlexibleReportSummary();
+    markShiftFormDirty();
+    recordFormHistory();
+    saveShiftDraft();
+}
+
+function previewAfterReport(node) {
+    closeReportEditor(node);
+    if (entryMode === "guided" && !getEditingShift() && !guidedStep.review) {
+        moveGuidedStep(1);
+        return;
+    }
+    const shift = readFormValues();
+    const issues = validateShift(shift, isShiftIncomplete(shift));
+    if (issues.length) {
+        showValidationErrors(issues);
+        return;
+    }
+    showShiftReview(shift);
+}
+
+function handleReportEditorClick(event) {
+    const node = event.target.closest("[data-report-period]");
+    if (!node) return;
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.hasAttribute("data-edit-report")) {
+        openReportEditor(node, false);
+    } else if (button.hasAttribute("data-report-preset")) {
+        const input = node.querySelector('[data-report-field="label"]');
+        input.value = button.dataset.reportPreset;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (button.hasAttribute("data-report-cancel")) {
+        closeReportEditor(node, true);
+    } else if (button.hasAttribute("data-report-next")) {
+        const invalid = [...node.querySelectorAll('input[type="number"]')]
+            .find((input) => input.willValidate && !input.validity.valid);
+        if (invalid) {
+            invalid.reportValidity();
+            return;
+        }
+        if (flexibleReportList.children.length === 1) {
+            previewAfterReport(node);
+        } else {
+            node.querySelector("[data-report-entry]").hidden = true;
+            node.querySelector("[data-report-scope]").hidden = false;
+        }
+    } else if (button.hasAttribute("data-scope-back")) {
+        node.querySelector("[data-report-entry]").hidden = false;
+        node.querySelector("[data-report-scope]").hidden = true;
+    } else if (button.hasAttribute("data-scope-next")) {
+        const choice = node.querySelector("[data-report-scope] input:checked");
+        if (!choice) {
+            node.querySelector("[data-scope-note]").textContent = "Choose how to count this report.";
+            return;
+        }
+        applyReportCoverage(node, choice.value);
+        previewAfterReport(node);
+    }
+}
+
+function handleReportEditorChange(event) {
+    const node = event.target.closest("[data-report-period]");
+    if (!node) return;
+    if (event.target.matches("[data-include-report]")) {
+        const field = event.target.dataset.includeReport === "tips" ? "noTips" : "noSales";
+        node.querySelector(`[data-report-field="${field}"]`).checked = !event.target.checked;
+        updateFlexibleReportInputs();
+        updateFlexibleReportSummary();
+        saveShiftDraft();
+    }
+    if (event.target.matches("[data-report-scope] input")) {
+        node.querySelector("[data-scope-note]").textContent = event.target.value === "part"
+            ? "We'll add this report to your shift total."
+            : event.target.value === "reference" ? "This report will be saved but not counted."
+                : "We'll use this combined total instead of earlier partial reports so nothing is double-counted.";
+    }
+}
+
+function readFlexibleReports() {
+    const capabilities = selectedRoleCapabilities();
+    const existing = getEditingShift()?.reports;
+    return [...flexibleReportList.children].map((node) => {
+        const old = Array.isArray(existing) ? existing.find((report) => report.id === node.dataset.reportPeriod) : null;
+        return window.ShiftReportSerialization.serialize({
+            id: node.dataset.reportPeriod,
+            label: node.querySelector('[data-report-field="label"]').value,
+            coverage: node.querySelector('[data-report-field="coverage"]').value,
+            strictWhole: node.querySelector('[data-report-field="strictWhole"]').checked,
+            afterWhole: node.querySelector('[data-report-field="afterWhole"]').checked,
+            amounts: Object.fromEntries(reportAmountFields.map((field) => [
+                field, node.querySelector(`[data-report-field="${field}"]`).value,
+            ])),
+            noSales: node.querySelector('[data-report-field="noSales"]').checked,
+            noTips: node.querySelector('[data-report-field="noTips"]').checked,
+        }, { capabilities, existing: old });
+    });
+}
+
+function updateFlexibleReportInputs() {
+    [...flexibleReportList.children].forEach((node) => {
+        const noSales = node.querySelector('[data-report-field="noSales"]').checked;
+        const noTips = node.querySelector('[data-report-field="noTips"]').checked;
+        node.querySelector('[data-include-report="sales"]').checked = !noSales;
+        node.querySelector('[data-include-report="tips"]').checked = !noTips;
+        node.querySelector('[aria-label="Sales"]').hidden = noSales || !selectedRoleCapabilities().tracksSales;
+        const capabilities = selectedRoleCapabilities();
+        node.querySelector('[aria-label="Tips"]').hidden = noTips
+            || !(capabilities.receivesTips || capabilities.tipsOut || capabilities.receivesTipOut);
+        reportAmountFields.forEach((field) => {
+            node.querySelector(`[data-report-field="${field}"]`).disabled = salesAmountFields.includes(field)
+                ? noSales : noTips;
+        });
+    });
+}
+
+function updateFlexibleReportSummary() {
+    updateFlexibleReportNames();
+    const summary = document.getElementById("flexible-report-summary");
+    const calculation = document.getElementById("flexible-report-calculation");
+    calculation.replaceChildren();
+    calculation.hidden = true;
+    const reports = readFlexibleReports();
+    if (!reports.length) {
+        summary.textContent = "No reports added. A zero-valued report is recorded separately from no report.";
+        return;
+    }
+    if (reports.filter((report) => report.coverage === "whole").length > 1) {
+        summary.textContent = "Choose only one whole-shift report.";
+        return;
+    }
+    const inferred = inferMissingReport(reports);
+    if (!inferred) {
+        summary.textContent = "";
+    } else if (inferred.inconsistentFields.length) {
+        summary.textContent = `The separate reports exceed the whole-shift report for: ${inferred.inconsistentFields.map(formatReportFieldName).join(", ")}.`;
+    } else {
+        const synthetic = { mealPeriod: "Double", reports: [inferred.report] };
+        inferred.report.coverage = "part";
+        const label = inferred.period === "whole" ? "Sum of separate reports" : "Calculated remainder";
+        summary.textContent = `${label}: tips ${hasTipReport(synthetic) ? formatCurrency(getNetTips(synthetic)) : "No report"}, sales ${hasSalesReport(synthetic) ? formatCurrency(getSalesTotal(synthetic)) : "No report"}.`;
+        const capabilities = selectedRoleCapabilities();
+        [...tipAmountFields, ...salesAmountFields].forEach((field) => {
+            if ((tipAmountFields.includes(field) && inferred.report.noTips)
+                || (salesAmountFields.includes(field) && inferred.report.noSales)
+                || !capabilityForField(field, capabilities)) return;
+            const item = document.createElement("li");
+            item.textContent = `${formatReportFieldName(field)}: ${formatCurrency(inferred.report[field])}`;
+            calculation.appendChild(item);
+        });
+        calculation.hidden = calculation.childElementCount === 0;
+    }
+}
+
+function selectedRoleCapabilities() {
+    const role = findRole(fields.role.value)?.role;
+    return window.Workplaces.getRoleCapabilities(role);
+}
+
+function updateShiftLabelSuggestions() {
+    const workplace = state.workplaces.workplaces.find((entry) => entry.id === fields.workplace.value);
+    const options = window.ShiftWorkedPeriods.getSuggestions(state.shifts || [], workplace);
+    document.getElementById("shift-label-suggestions").replaceChildren(...options.map((label) => {
+        const option = document.createElement("option");
+        option.value = label;
+        return option;
+    }));
+}
+
+function getWorkedPeriodValues() {
+    const values = [...workedPeriodList.querySelectorAll("[data-worked-period]")]
+        .map((input) => input.value);
+    return window.ShiftWorkedPeriods.getValues(values, fields.mealPeriod.value, fields.shiftLabel.value);
+}
+
+function updateWorkedPeriodFields() {
+    const first = workedPeriodList.querySelector("[data-worked-period]");
+    fields.workedPeriods = first;
+    fields.shiftLabel = first;
+    const onlyRow = workedPeriodList.children.length === 1;
+    workedPeriodList.querySelectorAll("[data-worked-period]").forEach((input, index) => {
+        input.setAttribute("aria-label", `Worked period ${index + 1}`);
+        const row = input.closest("[data-worked-period-id]");
+        const remove = row.querySelector("[data-remove-worked-period]");
+        remove.setAttribute("aria-label", `Remove worked period ${index + 1}`);
+        remove.disabled = onlyRow;
+    });
+}
+
+function addWorkedPeriod(id = "") {
+    if (!id) {
+        while ([...workedPeriodList.children].some((row) => row.dataset.workedPeriodId === `worked-period-${nextWorkedPeriodNumber}`)) {
+            nextWorkedPeriodNumber += 1;
+        }
+        id = `worked-period-${nextWorkedPeriodNumber}`;
+        nextWorkedPeriodNumber += 1;
+    }
+    const row = workedPeriodTemplate.cloneNode(true);
+    const input = row.querySelector("[data-worked-period]");
+    const suffix = id === "worked-period-1" ? "" : id.replace("worked-period-", "");
+    row.dataset.workedPeriodId = id;
+    input.id = suffix ? `worked-period-${suffix}` : "shift-other-label";
+    input.value = "";
+    delete input.dataset.legacyValue;
+    row.querySelector("[data-remove-worked-period]").disabled = false;
+    workedPeriodList.appendChild(row);
+    const number = Number(suffix);
+    if (number) {
+        nextWorkedPeriodNumber = Math.max(nextWorkedPeriodNumber, number + 1);
+    }
+    updateWorkedPeriodFields();
+    return row;
+}
+
+function restoreWorkedPeriodIds(ids = []) {
+    workedPeriodList.replaceChildren();
+    nextWorkedPeriodNumber = 1;
+    if (!ids.length) {
+        addWorkedPeriod("worked-period-1");
+        updateWorkedPeriodFields();
+        return;
+    }
+    ids.forEach((id) => addWorkedPeriod(id));
+    updateWorkedPeriodFields();
+}
+
+function resetWorkedPeriods(periods = []) {
+    workedPeriodList.replaceChildren();
+    nextWorkedPeriodNumber = 1;
+    const labels = Array.isArray(periods) ? periods : [];
+    if (!labels.length) {
+        const row = addWorkedPeriod("worked-period-1");
+        row.querySelector("[data-remove-worked-period]").disabled = true;
+        nextWorkedPeriodNumber = 2;
+        return;
+    }
+    labels.forEach((label, index) => {
+        const row = addWorkedPeriod(`worked-period-${index + 1}`);
+        row.querySelector("[data-worked-period]").value = label;
+    });
+    updateWorkedPeriodFields();
+}
+
+function setWorkedPeriods(periods = []) {
+    resetWorkedPeriods(periods);
+}
+
+function handleLegacyMealPeriodChange() {
+    const input = workedPeriodList.querySelector("[data-worked-period]");
+    if (!input) return;
+    const legacyValue = input.dataset.legacyValue;
+    if (legacyValue) {
+        input.value = "";
+        delete input.dataset.legacyValue;
+    }
+    const hasLabels = [...workedPeriodList.querySelectorAll("[data-worked-period]")]
+        .some((period) => period.value.trim());
+    if (["Lunch", "Dinner"].includes(fields.mealPeriod.value) && !hasLabels) {
+        input.value = fields.mealPeriod.value;
+        input.dataset.legacyValue = fields.mealPeriod.value;
+    }
+    updateValidationErrors();
+}
+
+function updateMealPeriodFields() {
+    const capabilities = selectedRoleCapabilities();
+    const hasTipFields = capabilities.receivesTips || capabilities.tipsOut || capabilities.receivesTipOut;
+    const hasReports = capabilities.tracksSales || hasTipFields;
+    workedPeriodList.querySelectorAll("[data-worked-period]").forEach((input) => {
+        input.setAttribute("list", "shift-label-suggestions");
+    });
+    updateShiftLabelSuggestions();
+    document.querySelectorAll("[data-role-capability]").forEach((element) => {
+        const capability = element.dataset.roleCapability;
+        const enabled = capability === "tipReport"
+            ? hasTipFields
+            : capability === "tipOut"
+                ? capabilities.tipsOut || capabilities.receivesTipOut
+                : capabilities[capability];
+        element.hidden = !enabled;
+    });
+    const note = document.getElementById("role-no-reports-note");
+    note.hidden = hasReports;
+    note.textContent = "This role has no sales or tip fields enabled. You can still save reference reports or leave reports empty.";
+    document.getElementById("single-report-fields").hidden = true;
+    [
+        ["shift-no-sales-report", "sales"],
+        ["shift-no-tips-report", "tips"],
+    ].forEach(([toggleId, kind]) => {
+        const missing = document.getElementById(toggleId).checked;
+        document.querySelectorAll(`[data-report-inputs="${kind}"] input[type="number"]`).forEach((input) => {
+            input.disabled = missing;
+        });
+    });
+    updateGuidedSalesReport();
+    document.getElementById("double-report-fields").hidden = false;
+    updateFlexibleReportInputs();
+}
+
+function getRecentReportNote(shift) {
+    const status = getReportStatus(shift);
+    return status ? ` · ${status === "No sales or tip report" ? "No report" : status}` : "";
+}
+
+function formatReportAmount(shift, amount, kind) {
+    const covered = kind === "sales" ? hasSalesReport(shift) : hasTipReport(shift);
+    return covered ? formatCurrency(amount) : "No report";
+}
+
+function formatCurrency(amount) {
+    return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: state.settings.currency,
+        minimumFractionDigits: 2,
+    }).format(Number(amount) || 0);
+}
+
+function formatDate(dateString) {
+    if (!dateString) {
+        return "No date";
+    }
+
+    const date = new Date(`${dateString}T00:00:00`);
+    return Number.isNaN(date.getTime()) ? dateString : date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+    });
+}
+
+function formatTime(value) {
+    if (!value) {
+        return "—";
+    }
+
+    const [hours, minutes] = value.split(":").map(Number);
+    const date = new Date();
+    date.setHours(hours || 0, minutes || 0, 0, 0);
+
+    return date.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+    });
+}
+
+function formatClockOut(shift) {
+    return `${formatTime(shift.clockOut)}${isOvernightShift(shift) ? " (next day)" : ""}`;
+}
+
+function formatBreakEnd(shift) {
+    return `${formatTime(shift.breakEnd)}${isOvernightBreak(shift) ? " (next day)" : ""}`;
+}
+
+function formatInputAmount(value) {
+    return value === "" || value === undefined || value === null ? "" : Number(value || 0).toFixed(2);
+}
+
+bindEvents();
+setNoteRows([]);
+initializeSettings();
+renderWorkplaces();
+renderDashboard();
+renderPreviousShifts();
+appNavigation.showView(appNavigation.getInitialView(), { historyAction: "replace" });
+document.documentElement.classList.remove("is-booting");
+if (loadNotice) {
+    setStatus(loadNotice, true);
+}
+if (!workplaceLoad.exists) {
+    openWorkplaceSetup({ firstRun: true });
+}
+appUpdates.register();

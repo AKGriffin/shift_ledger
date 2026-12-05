@@ -1,0 +1,1288 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#2a6df6">
+    <meta name="description" content="Track service shifts, work hours, sales, and tips.">
+    <title>Shift Ledger</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="assets/css/style.css">
+    <script>
+        // Apply saved appearance and hide the page until the app has rendered, avoiding a flash of default views.
+        (function () {
+            var root = document.documentElement;
+            if ("scrollRestoration" in history) {
+                history.scrollRestoration = "manual";
+            }
+            try {
+                var settings = JSON.parse(localStorage.getItem("shift-ledger-settings-v1")) || {};
+                if (/^[a-z-]+$/.test(settings.visualStyle || "")) {
+                    root.dataset.style = settings.visualStyle;
+                }
+                if (settings.colorMode === "light" || settings.colorMode === "dark") {
+                    root.dataset.theme = settings.colorMode;
+                }
+            } catch (error) { }
+            root.classList.add("is-booting");
+            window.setTimeout(function () { root.classList.remove("is-booting"); }, 3000);
+        })();
+    </script>
+</head>
+
+<body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <div class="app-shell">
+        <aside class="sidebar">
+            <a class="brand" href="./" data-view="dashboard" aria-label="Shift Ledger dashboard">
+                <img class="brand-mark" src="assets/icons/icon.svg" alt="">
+                <strong>Shift Ledger</strong>
+            </a>
+            <nav class="main-nav" aria-label="Main navigation">
+                <button type="button" class="nav-button" data-view="dashboard">Dashboard</button>
+                <button type="button" class="nav-button" data-view="previous-shifts">Shifts</button>
+                <button type="button" class="nav-button" data-view="paystubs">Paystubs</button>
+                <button type="button" class="nav-button" data-view="settings">Settings</button>
+            </nav>
+            <p class="sidebar-footer">Your shifts stay on this device.</p>
+        </aside>
+
+        <div class="app-content">
+            <p id="form-status" class="form-status" role="status" aria-live="polite" hidden></p>
+        <main id="main-content" tabindex="-1">
+            <section id="dashboard" class="view is-hidden">
+                <header class="dashboard-heading view-header">
+                    <div class="view-heading">
+                        <p class="eyebrow">At a glance</p>
+                        <h1>Your overview</h1>
+                        <p>See how your shifts, hours, sales, and tips are adding up.</p>
+                    </div>
+                    <div class="dashboard-heading-actions">
+                        <button type="button" id="open-dashboard-customize" class="secondary-button" aria-haspopup="dialog" aria-controls="dashboard-customize-dialog">Customize</button>
+                        <button type="button" class="primary-button" data-view="new-shift">＋ Log a shift</button>
+                    </div>
+                </header>
+                <section class="dashboard-totals" data-dashboard-section="totals" aria-labelledby="summary-heading">
+                    <h2 id="summary-heading" class="summary-heading">All-time totals</h2>
+                    <div class="summary-grid" role="group" aria-label="All-time totals">
+                        <article class="stat-card accent-blue" data-dashboard-stat="shifts">
+                            <span>Total shifts</span>
+                            <strong id="summary-total-shifts">0</strong>
+                        </article>
+                        <article class="stat-card accent-green" data-dashboard-stat="hours">
+                            <span>Hours worked</span>
+                            <strong id="summary-total-hours">0h 0m</strong>
+                        </article>
+                        <article class="stat-card accent-gold" data-dashboard-stat="sales">
+                            <span>Total sales</span>
+                            <strong id="summary-total-sales">$0.00</strong>
+                        </article>
+                        <article class="stat-card accent-purple" data-dashboard-stat="tips">
+                            <span>Net tips</span>
+                            <strong id="summary-total-tips">$0.00</strong>
+                        </article>
+                    </div>
+                </section>
+
+                <section class="period-grid" data-dashboard-section="periods" aria-label="Period summaries">
+                    <article class="period-card">
+                        <div class="period-heading">
+                            <div>
+                                <p class="eyebrow">Monday to Sunday</p>
+                                <h2>This week</h2>
+                            </div>
+                            <span id="week-date-range" class="period-range"></span>
+                        </div>
+                        <div id="week-summary" class="period-metrics" aria-label="This week's statistics"></div>
+                    </article>
+                    <article class="period-card">
+                        <div class="period-heading">
+                            <div>
+                                <p class="eyebrow">Calendar month</p>
+                                <h2>This month</h2>
+                            </div>
+                            <span id="month-date-range" class="period-range"></span>
+                        </div>
+                        <div id="month-summary" class="period-metrics" aria-label="This month's statistics"></div>
+                    </article>
+                </section>
+
+                <section class="panel" data-dashboard-section="recent">
+                    <div class="panel-header">
+                        <h2>Recent activity</h2>
+                        <button type="button" class="secondary-button" data-view="previous-shifts">View all</button>
+                    </div>
+                    <div id="recent-shifts" class="recent-list"></div>
+                </section>
+
+                <dialog id="dashboard-customize-dialog" class="history-filter-dialog" aria-labelledby="dashboard-customize-title">
+                    <div class="filter-dialog-header">
+                        <div>
+                            <h3 id="dashboard-customize-title">Customize dashboard</h3>
+                            <p>Choose which sections and stats to show.</p>
+                        </div>
+                        <button type="button" id="close-dashboard-customize" class="ghost-button" aria-label="Close customization">&times;</button>
+                    </div>
+                    <fieldset class="dashboard-options">
+                        <legend>Sections</legend>
+                        <label><input type="checkbox" data-dashboard-option="section" data-dashboard-key="totals"> All-time totals</label>
+                        <label><input type="checkbox" data-dashboard-option="section" data-dashboard-key="periods"> This week and this month</label>
+                        <label><input type="checkbox" data-dashboard-option="section" data-dashboard-key="recent"> Recent activity</label>
+                    </fieldset>
+                    <fieldset class="dashboard-options">
+                        <legend>Stats</legend>
+                        <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="shifts"> Shifts</label>
+                        <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="hours"> Hours</label>
+                        <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="sales"> Sales</label>
+                        <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="tips"> Net tips</label>
+                    </fieldset>
+                    <div class="filter-dialog-actions">
+                        <span></span>
+                        <button type="button" id="done-dashboard-customize" class="primary-button">Done</button>
+                    </div>
+                </dialog>
+            </section>
+
+            <section id="new-shift" class="view is-hidden">
+                <header class="form-header-card view-header">
+                    <div class="view-heading">
+                        <p class="eyebrow">Shift entry</p>
+                        <h1 id="form-title">New Shift</h1>
+                        <p>Capture the time, sales, and tips for this shift.</p>
+                    </div>
+                </header>
+
+                <form id="shift-form" class="shift-form" novalidate>
+                    <div id="guided-controls" class="guided-controls" hidden>
+                        <p id="guided-progress" aria-live="polite"></p>
+                        <p id="guided-question" class="guided-question" tabindex="-1"></p>
+                    </div>
+                    <div id="shift-entry-fields" hidden>
+                    <div id="edit-history" class="edit-history" role="group" aria-label="Undo and redo" hidden>
+                        <span id="edit-history-message" class="edit-history-message" role="status" aria-live="polite"></span>
+                        <button type="button" id="undo-edit" class="ghost-button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>↶</button>
+                        <button type="button" id="redo-edit" class="ghost-button" aria-label="Redo" title="Redo (Ctrl+Y)" disabled>↷</button>
+                    </div>
+                    <div class="form-context-grid">
+                        <fieldset id="shift-date-card" data-guided-step data-guided-prompt="What date did your shift start?">
+                            <legend>Shift date</legend>
+                            <div class="form-grid">
+                                <label class="field">
+                                    <span>Date (shift start)</span>
+                                    <input type="date" id="shift-date" aria-describedby="shift-date-error" required>
+                                    <span class="field-error" id="shift-date-error" hidden></span>
+                                </label>
+                            </div>
+                        </fieldset>
+
+                        <fieldset id="shift-workplace-card" class="progressive-section" data-guided-step data-guided-prompt="Where did you work, and which role were you working?" hidden>
+                            <legend>Workplace and role</legend>
+                            <div class="form-grid">
+                                <label class="field" id="shift-workplace-field" hidden>
+                                    <span>Workplace</span>
+                                    <select id="shift-workplace" aria-describedby="shift-workplace-error" required></select>
+                                    <span class="field-error" id="shift-workplace-error" hidden></span>
+                                </label>
+                                <label class="field" id="shift-role-field" hidden>
+                                    <span>Role</span>
+                                    <select id="shift-role" aria-describedby="shift-role-hint shift-role-error"></select>
+                                    <small class="field-hint" id="shift-role-hint" aria-live="polite"></small>
+                                    <span class="field-error" id="shift-role-error" hidden></span>
+                                </label>
+                            </div>
+                        </fieldset>
+                    </div>
+
+                    <div id="shift-details" class="shift-form-details progressive-section" hidden>
+                        <div class="form-context-grid">
+                            <fieldset data-guided-step data-guided-prompt="Which worked periods should be attached to this shift?">
+                                <legend>Worked periods</legend>
+                                <input type="hidden" id="shift-meal-period" value="">
+                                <div class="form-grid">
+                                    <div id="worked-period-list" class="worked-period-list">
+                                        <div class="worked-period-row" data-worked-period-id="worked-period-1">
+                                            <label class="field">
+                                                <span>Worked period</span>
+                                                <input type="text" id="shift-other-label" data-worked-period list="shift-label-suggestions" autocomplete="off" placeholder="e.g. Lunch, Brunch, or Overnight" aria-describedby="shift-meal-period-error">
+                                            </label>
+                                            <button type="button" class="secondary-button" data-remove-worked-period aria-label="Remove worked period 1" disabled>Remove period</button>
+                                        </div>
+                                    </div>
+                                    <datalist id="shift-label-suggestions"></datalist>
+                                    <button type="button" class="secondary-button" id="add-worked-period">+ Add worked period</button>
+                                    <span class="field-error" id="shift-meal-period-error" hidden></span>
+                                    <label class="field" id="shift-job-field">
+                                        <span>Job</span>
+                                        <select id="shift-job" aria-describedby="shift-job-error" required>
+                                            <option value="">Select</option>
+                                            <option value="Server">Server</option>
+                                            <option value="Expo">Expo</option>
+                                            <option value="__add_workplace__">+ Add workplace…</option>
+                                        </select>
+                                        <span class="field-error" id="shift-job-error" hidden></span>
+                                    </label>
+                                </div>
+                            </fieldset>
+                        <fieldset>
+                            <legend>Time tracking</legend>
+                            <div class="sub-card-grid">
+                                <label class="field" data-guided-step data-guided-prompt="What time did you clock in?">
+                                    <span>Clock in</span>
+                                    <input type="time" id="shift-clock-in" aria-describedby="shift-clock-in-error" required>
+                                    <span class="field-error" id="shift-clock-in-error" hidden></span>
+                                </label>
+                                <label class="field" data-guided-step data-guided-prompt="What time did your shift end?">
+                                    <span>Clock out</span>
+                                    <input type="time" id="shift-clock-out" aria-describedby="shift-clock-out-error" required>
+                                    <span class="field-error" id="shift-clock-out-error" hidden></span>
+                                </label>
+                                <fieldset id="guided-break-question" class="guided-break-question" data-guided-step data-guided-prompt="Did you have a break?" hidden>
+                                    <legend id="guided-break-label">Did you have a break?</legend>
+                                    <div class="guided-choice-buttons" role="radiogroup" aria-labelledby="guided-break-label" aria-describedby="shift-had-break-error">
+                                        <label class="guided-choice-button">
+                                            <input type="radio" id="shift-had-break-yes" name="guided-had-break" value="yes">
+                                            <span>Yes</span>
+                                        </label>
+                                        <label class="guided-choice-button">
+                                            <input type="radio" id="shift-had-break-no" name="guided-had-break" value="no">
+                                            <span>No</span>
+                                        </label>
+                                    </div>
+                                    <span class="field-error" id="shift-had-break-error" hidden></span>
+                                </fieldset>
+                                <div id="break-time-fields" class="sub-card" data-guided-step data-guided-prompt="When did your break start and end?" role="group" aria-labelledby="break-card-title">
+                                    <h4 class="sub-card-title" id="break-card-title">Break</h4>
+                                    <label class="field">
+                                        <span>Break start</span>
+                                        <input type="time" id="shift-break-start" aria-describedby="shift-break-start-error">
+                                        <span class="field-error" id="shift-break-start-error" hidden></span>
+                                    </label>
+                                    <label class="field">
+                                        <span>Break end</span>
+                                        <input type="time" id="shift-break-end" aria-describedby="shift-break-end-error">
+                                        <span class="field-error" id="shift-break-end-error" hidden></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </fieldset>
+                        </div>
+
+                        <p id="role-no-reports-note" class="field-hint" hidden>This role doesn't track sales or tip reports, so this shift is saved without them.</p>
+
+                        <div id="single-report-fields" class="form-report-grid" hidden>
+                        <fieldset id="guided-sales-card" data-role-capability="tracksSales">
+                            <legend>Sales</legend>
+                            <label id="shift-no-sales-report-control" class="report-toggle">
+                                <input type="checkbox" id="shift-no-sales-report" aria-describedby="shift-no-sales-report-hint">
+                                <span>No sales report for this shift</span>
+                            </label>
+                            <small id="shift-no-sales-report-hint" class="field-hint">Check this if you don't have your sales numbers. Sales are left out of totals, and nothing is recorded as zero.</small>
+                            <fieldset id="guided-sales-report-step" class="guided-report-question" data-guided-step data-guided-prompt="Do you have your sales report?" hidden>
+                                <legend id="guided-sales-report-title">Do you have your sales report?</legend>
+                                <div id="guided-sales-report-choice" class="guided-report-choice" role="radiogroup" aria-labelledby="guided-sales-report-title" aria-describedby="shift-sales-report-error">
+                                    <label class="guided-choice-button">
+                                        <input type="radio" id="shift-has-sales-report-yes" name="guided-has-sales-report" value="yes">
+                                        <span>Yes</span>
+                                    </label>
+                                    <label class="guided-choice-button">
+                                        <input type="radio" id="shift-has-sales-report-no" name="guided-has-sales-report" value="no">
+                                        <span>No</span>
+                                    </label>
+                                    <span class="field-error" id="shift-sales-report-error" hidden></span>
+                                </div>
+                                <small id="guided-sales-report-hint" class="field-hint" hidden>Choose No if you don't have the sales numbers. They won't be included in totals.</small>
+                            </fieldset>
+                            <div id="guided-sales-inputs" class="sub-card-grid" data-report-inputs="sales" data-guided-step data-guided-prompt="Fill out the sales from your report" hidden>
+                                <label class="field">
+                                    <span>Beer &amp; wine</span>
+                                    <input type="number" id="shift-baw-sales" min="0" step="0.01" value="0">
+                                </label>
+                                <label class="field">
+                                    <span>Food</span>
+                                    <input type="number" id="shift-food-sales" min="0" step="0.01" value="0">
+                                </label>
+                                <label class="field">
+                                    <span>Liquor</span>
+                                    <input type="number" id="shift-liquor-sales" min="0" step="0.01" value="0">
+                                </label>
+                                <label class="field">
+                                    <span>NA beverage</span>
+                                    <input type="number" id="shift-na-sales" min="0" step="0.01" value="0">
+                                </label>
+                                <div class="sub-card" role="group" aria-labelledby="additional-sales-card-title">
+                                    <h4 class="sub-card-title" id="additional-sales-card-title">Additional sales</h4>
+                                    <label class="field">
+                                        <span>Additional</span>
+                                        <input type="number" id="shift-additional-sales" min="0" step="0.01" value="0">
+                                    </label>
+                                </div>
+                            </div>
+                        </fieldset>
+
+                        <fieldset id="guided-tips-card" data-role-capability="tipReport">
+                            <legend>Tips</legend>
+                            <label id="shift-no-tips-report-control" class="report-toggle">
+                                <input type="checkbox" id="shift-no-tips-report" aria-describedby="shift-no-tips-report-hint">
+                                <span>No tip report for this shift</span>
+                            </label>
+                            <small id="shift-no-tips-report-hint" class="field-hint">Check this if you don't have your tip numbers. Tips are left out of totals, and nothing is recorded as zero.</small>
+                            <fieldset id="guided-tips-report-step" class="guided-report-question" data-guided-step data-guided-prompt="Do you have your tips report?" hidden>
+                                <legend id="guided-tips-report-title">Do you have your tips report?</legend>
+                                <div id="guided-tips-report-choice" class="guided-report-choice" role="radiogroup" aria-labelledby="guided-tips-report-title" aria-describedby="shift-tips-report-error">
+                                    <label class="guided-choice-button">
+                                        <input type="radio" id="shift-has-tips-report-yes" name="guided-has-tips-report" value="yes">
+                                        <span>Yes</span>
+                                    </label>
+                                    <label class="guided-choice-button">
+                                        <input type="radio" id="shift-has-tips-report-no" name="guided-has-tips-report" value="no">
+                                        <span>No</span>
+                                    </label>
+                                    <span class="field-error" id="shift-tips-report-error" hidden></span>
+                                </div>
+                                <small id="guided-tips-report-hint" class="field-hint" hidden>Choose No if you don't have the tip numbers. They won't be included in totals.</small>
+                            </fieldset>
+                            <div id="guided-tips-inputs" class="sub-card-grid" data-report-inputs="tips" data-guided-step data-guided-prompt="Fill out the tips from your report">
+                                <div class="sub-card" role="group" aria-label="Tips report" data-role-capability="receivesTips">
+                                    <div class="sub-card-grid">
+                                        <label class="field" data-role-capability="receivesTips">
+                                            <span>CC tips</span>
+                                            <input type="number" id="shift-cc-tips" min="0" step="0.01" value="0">
+                                        </label>
+                                        <label class="field" data-role-capability="receivesTips">
+                                            <span>Cash tips</span>
+                                            <input type="number" id="shift-cash-tips" min="0" step="0.01" value="0">
+                                        </label>
+                                        <label class="field" data-role-capability="receivesTips">
+                                            <span>Auto-gratuity</span>
+                                            <input type="number" id="shift-auto-gratuity" min="0" step="0.01" value="0">
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="sub-card" role="group" aria-labelledby="tipout-card-title" data-role-capability="tipOut">
+                                    <h4 class="sub-card-title" id="tipout-card-title">Tip out</h4>
+                                    <label class="field" data-role-capability="tipsOut">
+                                        <span>Tips paid out</span>
+                                        <input type="number" id="shift-tip-out-paid" min="0" step="0.01" value="0">
+                                    </label>
+                                    <label class="field" data-role-capability="receivesTipOut">
+                                        <span>Tip out received</span>
+                                        <input type="number" id="shift-tip-out-received" min="0" step="0.01" value="0">
+                                    </label>
+                                </div>
+                            </div>
+                        </fieldset>
+                        </div>
+
+                        <section id="double-report-fields" data-guided-step data-guided-prompt="What reports do you have for this shift?" aria-labelledby="double-report-heading">
+                            <h3 id="double-report-heading">Reports</h3>
+                            <div id="flexible-reports">
+                                <p>Enter numbers from your POS checkout slip.</p>
+                                <div id="flexible-report-list" class="double-report-list"></div>
+                                <button type="button" class="secondary-button" id="add-flexible-report">+ Add report</button>
+                                <p id="flexible-report-summary" role="status"></p>
+                                <ul id="flexible-report-calculation" hidden></ul>
+                            </div>
+                        </section>
+
+                        <fieldset id="guided-notes-card" class="notes-section">
+                            <legend>Notes</legend>
+                            <fieldset id="guided-notes-question" class="guided-report-question" data-guided-step data-guided-prompt="Do you have notes for this shift?" hidden>
+                                <legend id="guided-notes-title">Do you have notes for this shift?</legend>
+                                <div class="guided-report-choice" role="radiogroup" aria-labelledby="guided-notes-title">
+                                    <label class="guided-choice-button">
+                                        <input type="radio" id="shift-has-notes-yes" name="guided-has-notes" value="yes">
+                                        <span>Yes</span>
+                                    </label>
+                                    <label class="guided-choice-button">
+                                        <input type="radio" id="shift-has-notes-no" name="guided-has-notes" value="no">
+                                        <span>No</span>
+                                    </label>
+                                </div>
+                            </fieldset>
+                            <div id="notes-entry" data-guided-step data-guided-prompt="What would you like to remember about this shift?">
+                                <p class="notes-hint" id="notes-hint">Anything important from the shift? Add one note per line. Press Enter for the next note.</p>
+                                <ul id="notes-list" class="notes-list" aria-describedby="notes-hint"></ul>
+                                <button type="button" id="add-note" class="secondary-button">+ Add note</button>
+                            </div>
+                        </fieldset>
+                    </div>
+                    </div>
+
+                    <div id="form-errors" class="form-errors" role="alert" hidden>
+                        <button type="button" id="dismiss-form-errors" class="toast-dismiss" aria-label="Dismiss">&times;</button>
+                        <p>Please fix the following before saving:</p>
+                        <ul></ul>
+                    </div>
+                    <p id="guided-next-hint" class="field-hint guided-next-hint" role="status" aria-live="polite" hidden></p>
+                    <div id="guided-buttons" class="guided-buttons" hidden>
+                        <button type="button" id="guided-back" class="secondary-button">Back</button>
+                        <button type="button" id="guided-cancel" class="ghost-button">Cancel</button>
+                        <button type="button" id="guided-next" class="primary-button" aria-describedby="guided-next-hint">Next</button>
+                    </div>
+                    <div id="form-actions" class="form-actions">
+                        <button type="submit" id="review-shift" class="primary-button">Review shift</button>
+                        <button type="button" id="cancel-form" class="ghost-button">Cancel</button>
+                    </div>
+                    <section id="shift-review" class="shift-review" aria-labelledby="shift-review-title" hidden>
+                        <h2 id="shift-review-title" tabindex="-1">Review your shift</h2>
+                        <p>This is how the shift will appear in your Shifts list.</p>
+                        <div id="shift-incomplete-warning" class="shift-incomplete-warning" hidden>
+                            <p><strong>This shift is incomplete.</strong> <span id="shift-missing-fields"></span></p>
+                            <p>You can save it now and fill in the details later, or go back and add more information.</p>
+                        </div>
+                        <div id="shift-review-card"></div>
+                        <section aria-labelledby="report-breakdown-heading">
+                            <h3 id="report-breakdown-heading">How this was calculated</h3>
+                            <ul id="review-report-breakdown" class="review-report-breakdown"></ul>
+                        </section>
+                        <div class="form-actions">
+                            <button type="submit" id="save-shift" class="primary-button">Save shift</button>
+                            <button type="button" id="review-add-report" class="secondary-button">+ Add Another Report</button>
+                            <button type="button" id="edit-shift" class="secondary-button">Edit shift</button>
+                            <button type="button" id="save-incomplete-shift" class="secondary-button" hidden>Save incomplete</button>
+                            <button type="button" id="cancel-review" class="ghost-button">Cancel</button>
+                        </div>
+                    </section>
+                </form>
+            </section>
+
+            <section id="previous-shifts" class="view is-hidden">
+                <header class="history-page-heading view-header">
+                    <div class="view-heading">
+                        <div class="history-title-row">
+                            <h1>Shifts</h1>
+                            <span id="history-status" class="history-status" role="status" aria-live="polite"></span>
+                            <button type="button" id="open-history-filters" class="secondary-button"
+                                aria-haspopup="dialog" aria-controls="history-filter-dialog" aria-expanded="false">
+                                Sort &amp; filter <span id="active-filter-count" class="filter-count" hidden></span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="view-header-actions">
+                        <button type="button" id="open-new-shift" class="primary-button" data-view="new-shift">＋ New shift</button>
+                    </div>
+                </header>
+                <ul id="active-filters" class="active-filters" aria-label="Active filters" hidden></ul>
+                <dialog id="history-filter-dialog" class="history-filter-dialog" aria-labelledby="history-filter-title">
+                    <div class="filter-dialog-header">
+                        <div>
+                            <h3 id="history-filter-title">Sort &amp; filter shifts</h3>
+                            <p>Changes update the list as you make them.</p>
+                        </div>
+                        <button type="button" id="close-history-filters" class="ghost-button" aria-label="Close sort and filters">×</button>
+                    </div>
+                    <div class="history-filter-fields">
+                        <label class="field history-sort-field">
+                            <span>Sort by</span>
+                            <select id="sort-by" autofocus>
+                                <option value="date-desc">Newest first</option>
+                                <option value="date-asc">Oldest first</option>
+                                <option value="sales-desc">Sales: high to low</option>
+                                <option value="tips-desc">Tips: high to low</option>
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span>From</span>
+                            <input type="date" id="filter-date-from">
+                        </label>
+                        <label class="field">
+                            <span>To</span>
+                            <input type="date" id="filter-date-to">
+                        </label>
+                        <label class="field">
+                            <span>Workplace</span>
+                            <select id="filter-workplace">
+                                <option value="all">All workplaces</option>
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span>Job</span>
+                            <select id="filter-job">
+                                <option value="all">All jobs</option>
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span>Status</span>
+                            <select id="filter-incomplete">
+                                <option value="all">All shifts</option>
+                                <option value="incomplete">Incomplete only</option>
+                                <option value="complete">Complete only</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="filter-dialog-actions">
+                        <button type="button" id="clear-filters" class="ghost-button">Clear filters</button>
+                        <button type="button" id="done-history-filters" class="primary-button">Done</button>
+                    </div>
+                </dialog>
+
+                <div id="shift-list" class="shift-list"></div>
+            </section>
+            <section id="paystubs" class="view is-hidden">
+                <header class="paystubs-page-heading view-header">
+                    <div class="view-heading">
+                        <p class="eyebrow">Your pay</p>
+                        <h1>Paystubs</h1>
+                        <p>Your saved paystubs will appear here.</p>
+                    </div>
+                </header>
+                <div class="panel">
+                    <p class="empty-state">No paystubs yet. Adding paystubs is coming soon.</p>
+                </div>
+            </section>
+            <section id="settings" class="view is-hidden">
+                <div class="settings-page">
+                    <header class="settings-page-header view-header">
+                        <div class="view-heading">
+                            <p class="eyebrow">Make it yours</p>
+                            <h1>Settings</h1>
+                            <p>Set up your appearance, work preferences, and data.</p>
+                        </div>
+                    </header>
+
+                    <div class="settings-card-grid">
+                        <section class="settings-card appearance-card" aria-labelledby="appearance-title">
+                            <div class="settings-card-heading">
+                                <span class="settings-card-icon" aria-hidden="true">01</span>
+                                <div>
+                                    <p class="eyebrow">Personalize</p>
+                                    <h2 id="appearance-title">Appearance</h2>
+                                </div>
+                            </div>
+                            <div class="settings-grid">
+                                <div class="field">
+                                    <label for="setting-style">Visual style</label>
+                                    <select id="setting-style" aria-describedby="setting-style-hint">
+                                        <option value="minimalist">Minimalist</option>
+                                        <option value="material">Material</option>
+                                        <option value="neo-brutalist">Neo-brutalist</option>
+                                        <option value="cyberpunk">Cyberpunk / Synthwave</option>
+                                        <option value="glassmorphism">Glassmorphism</option>
+                                        <option value="skeuomorphic">Modern Skeuomorphism</option>
+                                        <option value="high-contrast">High-Contrast Accessible</option>
+                                    </select>
+                                    <small class="field-hint" id="setting-style-hint">Changes the look of the whole app.</small>
+                                </div>
+                                <div class="field">
+                                    <label for="setting-mode">Color mode</label>
+                                    <select id="setting-mode" aria-describedby="setting-mode-hint">
+                                        <option value="system">System default</option>
+                                        <option value="light">Light</option>
+                                        <option value="dark">Dark</option>
+                                    </select>
+                                    <small class="field-hint" id="setting-mode-hint">Works with any visual style.</small>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-card formats-card" aria-labelledby="formats-title">
+                            <div class="settings-card-heading">
+                                <span class="settings-card-icon" aria-hidden="true">02</span>
+                                <div>
+                                    <p class="eyebrow">Personalize</p>
+                                    <h2 id="formats-title">Formats &amp; display</h2>
+                                </div>
+                            </div>
+                            <div class="settings-grid">
+                                <div class="field">
+                                    <label for="setting-week-start">Week starts on</label>
+                                    <select id="setting-week-start" aria-describedby="setting-week-start-hint">
+                                        <option value="monday">Monday</option>
+                                        <option value="sunday">Sunday</option>
+                                    </select>
+                                    <small class="field-hint" id="setting-week-start-hint">Used for the weekly summary.</small>
+                                </div>
+                                <div class="field">
+                                    <label for="setting-currency">Currency</label>
+                                    <select id="setting-currency" aria-describedby="setting-currency-hint">
+                                        <option value="USD">US Dollar (USD)</option>
+                                        <option value="CAD">Canadian Dollar (CAD)</option>
+                                        <option value="GBP">British Pound (GBP)</option>
+                                        <option value="EUR">Euro (EUR)</option>
+                                    </select>
+                                    <small class="field-hint" id="setting-currency-hint">Changes how amounts display; it doesn't convert them.</small>
+                                </div>
+                                <div class="field">
+                                    <label for="setting-zero-details">Zero amounts in shift details</label>
+                                    <select id="setting-zero-details" aria-describedby="setting-zero-details-hint">
+                                        <option value="hide">Hide</option>
+                                        <option value="show">Show</option>
+                                    </select>
+                                    <small class="field-hint" id="setting-zero-details-hint">Applies to the breakdowns in Previous shifts.</small>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="settings-card dashboard-settings-card" aria-labelledby="dashboard-settings-title">
+                            <div class="settings-card-heading">
+                                <span class="settings-card-icon" aria-hidden="true">03</span>
+                                <div>
+                                    <p class="eyebrow">Personalize</p>
+                                    <h2 id="dashboard-settings-title">Dashboard</h2>
+                                </div>
+                            </div>
+                            <p class="settings-description">Choose which sections and core stats appear on your dashboard. These settings also apply to the Customize button there.</p>
+                            <fieldset class="dashboard-options">
+                                <legend>Sections</legend>
+                                <label><input type="checkbox" data-dashboard-option="section" data-dashboard-key="totals"> All-time totals</label>
+                                <label><input type="checkbox" data-dashboard-option="section" data-dashboard-key="periods"> This week and this month</label>
+                                <label><input type="checkbox" data-dashboard-option="section" data-dashboard-key="recent"> Recent activity</label>
+                            </fieldset>
+                            <fieldset class="dashboard-options">
+                                <legend>Stats</legend>
+                                <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="shifts"> Shifts</label>
+                                <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="hours"> Hours</label>
+                                <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="sales"> Sales</label>
+                                <label><input type="checkbox" data-dashboard-option="stat" data-dashboard-key="tips"> Net tips</label>
+                            </fieldset>
+                        </section>
+
+                        <section class="settings-card work-setup-card" aria-labelledby="work-setup-title">
+                            <div class="settings-card-heading">
+                                <span class="settings-card-icon" aria-hidden="true">04</span>
+                                <div>
+                                    <p class="eyebrow">Work profile</p>
+                                    <h2 id="work-setup-title">Workplaces &amp; roles</h2>
+                                </div>
+                            </div>
+                            <p class="settings-description">Add the places you work and the roles you have at each one. Set one template per role and a pay period per workplace. Archive anything you no longer use: archived items leave future choices, while past shifts keep their job name and stay in your history. Only items with no saved shifts can be deleted.</p>
+                            <div id="workplace-empty" class="workplace-empty" hidden>
+                                <p class="settings-description">No workplaces yet. Set one up from the jobs in your saved shifts, or add one yourself.</p>
+                                <button type="button" id="open-workplace-setup" class="secondary-button" aria-haspopup="dialog">Set up workplaces</button>
+                            </div>
+                            <ul id="workplace-list" class="workplace-list" aria-label="Workplaces and roles"></ul>
+                            <div class="settings-actions">
+                                <button type="button" id="add-workplace" class="secondary-button" aria-haspopup="dialog" aria-controls="workplace-setup-dialog">Add workplace</button>
+                            </div>
+                        </section>
+
+                        <section class="settings-card data-card" aria-labelledby="data-title">
+                            <div class="settings-card-heading">
+                                <span class="settings-card-icon" aria-hidden="true">05</span>
+                                <div>
+                                    <p class="eyebrow">Backup &amp; privacy</p>
+                                    <h2 id="data-title">Your data</h2>
+                                </div>
+                            </div>
+                            <p class="settings-description">Your shift records are saved in this browser on this device. Download a backup or CSV copy before clearing browser data or moving devices.</p>
+                            <div class="settings-actions">
+                                <button type="button" id="export-backup" class="secondary-button">Download backup</button>
+                                <button type="button" id="export-csv" class="secondary-button">Download CSV</button>
+                                <button type="button" id="import-backup" class="secondary-button">Restore backup</button>
+                                <input type="file" id="backup-file" accept="application/json,.json" hidden>
+                                <button type="button" id="clear-all-data" class="danger-button">Delete all shifts</button>
+                            </div>
+                        </section>
+
+                        <section class="settings-card app-updates-card" aria-labelledby="app-updates-title">
+                            <div class="settings-card-heading">
+                                <span class="settings-card-icon" aria-hidden="true">06</span>
+                                <div>
+                                    <p class="eyebrow">Version</p>
+                                    <h2 id="app-updates-title">App updates</h2>
+                                </div>
+                            </div>
+                            <p class="settings-description">Shift Ledger checks for updates automatically. You can also check now.</p>
+                            <p class="settings-description">Current version: <span id="current-app-version"></span></p>
+                            <div class="settings-actions">
+                                <button type="button" id="check-for-updates" class="secondary-button">Check for updates</button>
+                            </div>
+                            <p id="update-check-status" class="settings-description" role="status" aria-live="polite"></p>
+                        </section>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <dialog id="app-update-dialog" class="history-filter-dialog" aria-labelledby="app-update-title">
+            <div class="filter-dialog-header">
+                <div>
+                    <h3 id="app-update-title">Update ready</h3>
+                    <p>A new version of Shift Ledger is ready. Unsaved shift changes are protected by a confirmation.</p>
+                </div>
+            </div>
+            <div class="filter-dialog-actions">
+                <button type="button" id="dismiss-app-update" class="ghost-button">Later</button>
+                <button type="button" id="reload-app" class="primary-button">Update now</button>
+            </div>
+        </dialog>
+
+        <dialog id="confirm-dialog" class="history-filter-dialog" aria-labelledby="confirm-title">
+            <div class="filter-dialog-header">
+                <div>
+                    <h3 id="confirm-title"></h3>
+                    <p id="confirm-message"></p>
+                </div>
+            </div>
+            <div class="filter-dialog-actions">
+                <button type="button" id="confirm-cancel" class="ghost-button">No</button>
+                <button type="button" id="confirm-ok" class="primary-button"></button>
+            </div>
+        </dialog>
+
+        <dialog id="shift-draft-dialog" class="history-filter-dialog" aria-labelledby="shift-draft-title" aria-describedby="shift-draft-message">
+            <div class="filter-dialog-header">
+                <div>
+                    <h3 id="shift-draft-title">Unfinished shift draft</h3>
+                    <p id="shift-draft-message"></p>
+                </div>
+            </div>
+            <div class="filter-dialog-actions">
+                <button type="button" id="dismiss-shift-draft" class="ghost-button">Not now</button>
+                <button type="button" id="discard-shift-draft" class="danger-button">Discard draft</button>
+                <button type="button" id="resume-shift-draft" class="primary-button">Resume draft</button>
+            </div>
+        </dialog>
+
+        <dialog id="name-dialog" class="history-filter-dialog" aria-labelledby="name-dialog-title">
+            <form id="name-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="name-dialog-title"></h3>
+                        <p id="name-dialog-hint"></p>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="name-input">Name</label>
+                    <input type="text" id="name-input" maxlength="60" autocomplete="off" aria-describedby="name-input-error">
+                    <span class="field-error" id="name-input-error" hidden></span>
+                </div>
+                <div class="filter-dialog-actions">
+                    <button type="button" id="cancel-name" class="ghost-button">Cancel</button>
+                    <button type="submit" id="submit-name" class="primary-button">Save</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="workplace-setup-dialog" class="history-filter-dialog" aria-labelledby="workplace-setup-title">
+            <form id="workplace-setup-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="workplace-setup-title">Set up your workplace</h3>
+                        <p id="workplace-setup-text">Tell Shift Ledger where you work so shifts can be grouped by workplace and role. You can change all of this later in Settings, or skip it for now.</p>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="setup-workplace-name">Workplace name</label>
+                    <input type="text" id="setup-workplace-name" maxlength="60" autocomplete="off" aria-describedby="setup-workplace-error">
+                    <span class="field-error" id="setup-workplace-error" hidden></span>
+                </div>
+                <div class="field">
+                    <label for="setup-pay-period-type">Pay period</label>
+                    <select id="setup-pay-period-type" aria-describedby="setup-pay-period-error">
+                        <option value="">Use the week start setting</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="biweekly">Every two weeks</option>
+                        <option value="semimonthly">Twice a month (1st and 16th)</option>
+                        <option value="monthly">Monthly</option>
+                    </select>
+                </div>
+                <div class="field" id="setup-pay-period-start-day-field" hidden>
+                    <label for="setup-pay-period-start-day">Period starts on</label>
+                    <select id="setup-pay-period-start-day" aria-describedby="setup-pay-period-error">
+                        <option value="sunday">Sunday</option>
+                        <option value="monday">Monday</option>
+                        <option value="tuesday">Tuesday</option>
+                        <option value="wednesday">Wednesday</option>
+                        <option value="thursday">Thursday</option>
+                        <option value="friday">Friday</option>
+                        <option value="saturday">Saturday</option>
+                    </select>
+                </div>
+                <div class="field" id="setup-pay-period-anchor-field" hidden>
+                    <label for="setup-pay-period-anchor">A reference pay-period start date</label>
+                    <input type="date" id="setup-pay-period-anchor" aria-describedby="setup-pay-period-error">
+                </div>
+                <span class="field-error" id="setup-pay-period-error" hidden></span>
+                <div class="field">
+                    <label for="setup-workplace-start-date">Workplace start date (optional)</label>
+                    <input type="date" id="setup-workplace-start-date" aria-describedby="setup-workplace-dates-error">
+                </div>
+                <div class="field">
+                    <label for="setup-workplace-end-date">Workplace end date (optional)</label>
+                    <input type="date" id="setup-workplace-end-date" aria-describedby="setup-workplace-dates-error">
+                </div>
+                <span class="field-error" id="setup-workplace-dates-error" hidden></span>
+                <fieldset class="field setup-roles-field">
+                    <legend>Roles</legend>
+                    <small class="field-hint" id="setup-roles-hint"></small>
+                    <ul id="setup-roles" class="notes-list" aria-describedby="setup-roles-hint setup-roles-error"></ul>
+                    <button type="button" id="add-setup-role" class="secondary-button">+ Add role</button>
+                    <span class="field-error" id="setup-roles-error" hidden></span>
+                </fieldset>
+                <div class="filter-dialog-actions">
+                    <button type="button" id="skip-workplace-setup" class="ghost-button">Skip for now</button>
+                    <button type="submit" id="save-workplace-setup" class="primary-button">Save and continue</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="add-roles-dialog" class="history-filter-dialog" aria-labelledby="add-roles-title">
+            <form id="add-roles-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="add-roles-title">Add roles</h3>
+                        <p>A role is the position you work here, such as Server or Bartender. Press Enter for the next role.</p>
+                    </div>
+                </div>
+                <fieldset class="field setup-roles-field">
+                    <legend>Roles</legend>
+                    <ul id="add-roles-list" class="notes-list" aria-describedby="add-roles-error"></ul>
+                    <button type="button" id="add-roles-more" class="secondary-button">+ Add role</button>
+                    <span class="field-error" id="add-roles-error" hidden></span>
+                </fieldset>
+                <div class="filter-dialog-actions">
+                    <button type="button" id="cancel-add-roles" class="ghost-button">Cancel</button>
+                    <button type="submit" class="primary-button">Add roles</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="template-dialog" class="history-filter-dialog" aria-labelledby="template-dialog-title">
+            <form id="template-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="template-dialog-title">Role settings</h3>
+                        <p>Set an optional hourly wage and shift defaults. Defaults only fill empty fields, and you can change everything on the shift. Leave fields empty to skip them.</p>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="template-hourly-wage">Hourly wage (optional)</label>
+                    <input type="number" id="template-hourly-wage" min="0" step="0.01" inputmode="decimal" aria-describedby="template-hourly-wage-hint template-error">
+                    <small id="template-hourly-wage-hint" class="field-hint">Saved for tracking and future estimates; it does not change shift totals.</small>
+                </div>
+                <div class="field">
+                    <label for="template-meal-period">Meal period</label>
+                    <select id="template-meal-period">
+                        <option value="">No default</option>
+                        <option value="Lunch">Lunch</option>
+                        <option value="Dinner">Dinner</option>
+                        <option value="Double">Double</option>
+                    </select>
+                </div>
+                <label class="report-toggle">
+                    <input type="checkbox" id="template-use-times">
+                    <span>Has default clock-in and clock-out times</span>
+                </label>
+                <div id="template-time-fields" class="settings-grid role-template-fields" hidden>
+                    <div class="field">
+                        <label for="template-clock-in">Clock in</label>
+                        <input type="time" id="template-clock-in">
+                    </div>
+                    <div class="field">
+                        <label for="template-clock-out">Clock out</label>
+                        <input type="time" id="template-clock-out">
+                    </div>
+                </div>
+                <label class="report-toggle">
+                    <input type="checkbox" id="template-use-break">
+                    <span>Has a default break</span>
+                </label>
+                <div id="template-break-fields" class="settings-grid role-template-fields" hidden>
+                    <div class="field">
+                        <label for="template-break-start">Break start</label>
+                        <input type="time" id="template-break-start">
+                    </div>
+                    <div class="field">
+                        <label for="template-break-end">Break end</label>
+                        <input type="time" id="template-break-end" aria-describedby="template-error">
+                    </div>
+                </div>
+                <fieldset class="settings-grid role-capabilities">
+                <legend>Shift reports and tips</legend>
+                <label class="report-toggle">
+                    <input type="checkbox" id="template-tracks-sales">
+                    <span>Has a sales report</span>
+                </label>
+                <label class="report-toggle">
+                    <input type="checkbox" id="template-receives-tips">
+                    <span>Receives tips</span>
+                </label>
+                <label class="report-toggle">
+                    <input type="checkbox" id="template-tips-out">
+                    <span>Tips out to others</span>
+                </label>
+                <label class="report-toggle">
+                    <input type="checkbox" id="template-receives-tip-out">
+                    <span>Receives a tip-out</span>
+                </label>
+                <small class="field-hint">These switches control future shift entry. Existing shift details stay unchanged.</small>
+                </fieldset>
+                <span class="field-error" id="template-error" hidden></span>
+                <div class="filter-dialog-actions">
+                    <button type="button" id="cancel-template" class="ghost-button">Cancel</button>
+                    <button type="submit" class="primary-button">Save role settings</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="pay-period-dialog" class="history-filter-dialog" aria-labelledby="pay-period-dialog-title">
+            <form id="pay-period-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="pay-period-dialog-title">Pay period</h3>
+                        <p>Choose how often this workplace pays you and the weekday each period starts. Every-two-weeks periods need a reference date to keep alternating weeks aligned.</p>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="pay-period-type">Pay period</label>
+                    <select id="pay-period-type" aria-describedby="pay-period-error">
+                        <option value="">Use the week start setting</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="biweekly">Every two weeks</option>
+                        <option value="semimonthly">Twice a month (1st and 16th)</option>
+                        <option value="monthly">Monthly</option>
+                    </select>
+                </div>
+                <div class="field" id="pay-period-start-day-field" hidden>
+                    <label for="pay-period-start-day">Period starts on</label>
+                    <select id="pay-period-start-day" aria-describedby="pay-period-error">
+                        <option value="sunday">Sunday</option>
+                        <option value="monday">Monday</option>
+                        <option value="tuesday">Tuesday</option>
+                        <option value="wednesday">Wednesday</option>
+                        <option value="thursday">Thursday</option>
+                        <option value="friday">Friday</option>
+                        <option value="saturday">Saturday</option>
+                    </select>
+                </div>
+                <div class="field" id="pay-period-anchor-field" hidden>
+                    <label for="pay-period-anchor">A reference pay-period start date</label>
+                    <input type="date" id="pay-period-anchor" aria-describedby="pay-period-error">
+                </div>
+                <span class="field-error" id="pay-period-error" hidden></span>
+                <div class="filter-dialog-actions">
+                    <button type="button" id="cancel-pay-period" class="ghost-button">Cancel</button>
+                    <button type="submit" class="primary-button">Save pay period</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="workplace-dates-dialog" class="history-filter-dialog" aria-labelledby="workplace-dates-title">
+            <form id="workplace-dates-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="workplace-dates-title">Workplace dates</h3>
+                        <p>Optional dates for your records only. They don't limit shift logging or change history.</p>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="workplace-start-date">Start date</label>
+                    <input type="date" id="workplace-start-date" aria-describedby="workplace-dates-error">
+                </div>
+                <div class="field">
+                    <label for="workplace-end-date">End date</label>
+                    <input type="date" id="workplace-end-date" aria-describedby="workplace-dates-error">
+                </div>
+                <span class="field-error" id="workplace-dates-error" hidden></span>
+                <div class="filter-dialog-actions">
+                    <button type="button" id="cancel-workplace-dates" class="ghost-button">Cancel</button>
+                    <button type="submit" class="primary-button">Save dates</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="add-report-dialog" class="history-filter-dialog" aria-labelledby="add-report-dialog-title">
+            <form id="add-report-form" novalidate>
+                <div class="filter-dialog-header">
+                    <div>
+                        <h3 id="add-report-dialog-title">Add Report</h3>
+                        <p id="add-report-dialog-hint">Enter numbers from your POS checkout slip.</p>
+                    </div>
+                    <button type="button" id="close-add-report-dialog" class="ghost-button" aria-label="Close add report">×</button>
+                </div>
+
+                <div id="add-report-dialog-steps" class="add-report-steps">
+                    <!-- Step 1: Report label and coverage -->
+                    <fieldset id="add-report-step-label" class="add-report-step" data-step-index="0" hidden>
+                        <legend id="add-report-step-label-title">Report label and coverage</legend>
+                        <div class="field">
+                            <label for="add-report-label">Report label (optional)</label>
+                            <input type="text" id="add-report-label" placeholder="e.g. Breakfast, Bar, Lunch">
+                        </div>
+                        <div class="field">
+                            <label id="add-report-presets-label">Quick labels</label>
+                            <div class="report-label-presets" id="add-report-presets" role="group" aria-labelledby="add-report-presets-label">
+                                <button type="button" class="secondary-button" data-preset="Lunch">Lunch</button>
+                                <button type="button" class="secondary-button" data-preset="Dinner">Dinner</button>
+                                <button type="button" class="secondary-button" data-preset="Bar">Bar</button>
+                                <button type="button" class="secondary-button" data-preset="Whole Shift">Whole Shift</button>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="add-report-coverage">Report covers</label>
+                            <select id="add-report-coverage" aria-describedby="add-report-coverage-error">
+                                <option value="part">One separate period</option>
+                                <option value="whole" selected>The whole shift</option>
+                                <option value="reference">Reference only (not counted)</option>
+                            </select>
+                            <span class="field-error" id="add-report-coverage-error" hidden></span>
+                        </div>
+                    </fieldset>
+
+                    <!-- Step 2: Sales Report -->
+                    <fieldset id="add-report-step-sales" class="add-report-step" data-step-index="1" data-report-type="sales" hidden>
+                        <legend id="add-report-step-sales-title">Sales</legend>
+                        <label class="report-toggle">
+                            <input type="checkbox" id="add-report-no-sales" aria-describedby="add-report-no-sales-hint">
+                            <span>No sales report</span>
+                        </label>
+                        <small id="add-report-no-sales-hint" class="field-hint">Leave unchecked to enter sales, or check if unavailable.</small>
+                        <div id="add-report-sales-fields" class="sub-card-grid">
+                            <label class="field">
+                                <span>Beer &amp; wine</span>
+                                <input type="number" id="add-report-baw-sales" min="0" step="0.01">
+                            </label>
+                            <label class="field">
+                                <span>Food</span>
+                                <input type="number" id="add-report-food-sales" min="0" step="0.01">
+                            </label>
+                            <label class="field">
+                                <span>Liquor</span>
+                                <input type="number" id="add-report-liquor-sales" min="0" step="0.01">
+                            </label>
+                            <label class="field">
+                                <span>NA beverage</span>
+                                <input type="number" id="add-report-na-sales" min="0" step="0.01">
+                            </label>
+                            <label class="field">
+                                <span>Additional</span>
+                                <input type="number" id="add-report-additional-sales" min="0" step="0.01">
+                            </label>
+                        </div>
+                    </fieldset>
+
+                    <!-- Step 3: Tips Report -->
+                    <fieldset id="add-report-step-tips" class="add-report-step" data-step-index="2" data-report-type="tips" hidden>
+                        <legend id="add-report-step-tips-title">Tips</legend>
+                        <label class="report-toggle">
+                            <input type="checkbox" id="add-report-no-tips" aria-describedby="add-report-no-tips-hint">
+                            <span>No tips report</span>
+                        </label>
+                        <small id="add-report-no-tips-hint" class="field-hint">Leave unchecked to enter tips, or check if unavailable.</small>
+                        <div id="add-report-tips-fields" class="sub-card-grid">
+                            <label class="field" id="add-report-cc-tips-field">
+                                <span>CC tips</span>
+                                <input type="number" id="add-report-cc-tips" min="0" step="0.01">
+                            </label>
+                            <label class="field" id="add-report-cash-tips-field">
+                                <span>Cash tips</span>
+                                <input type="number" id="add-report-cash-tips" min="0" step="0.01">
+                            </label>
+                            <label class="field" id="add-report-auto-gratuity-field">
+                                <span>Auto-gratuity</span>
+                                <input type="number" id="add-report-auto-gratuity" min="0" step="0.01">
+                            </label>
+                            <label class="field" id="add-report-tips-paid-out-field">
+                                <span>Tips paid out</span>
+                                <input type="number" id="add-report-tips-paid-out" min="0" step="0.01">
+                            </label>
+                            <label class="field" id="add-report-tip-out-received-field">
+                                <span>Tip out received</span>
+                                <input type="number" id="add-report-tip-out-received" min="0" step="0.01">
+                            </label>
+                        </div>
+                    </fieldset>
+                </div>
+
+                <div id="add-report-dialog-actions" class="filter-dialog-actions">
+                    <button type="button" id="add-report-back" class="ghost-button" hidden>Back</button>
+                    <button type="button" id="add-report-cancel" class="ghost-button">Cancel</button>
+                    <button type="button" id="add-report-next" class="primary-button" hidden>Next</button>
+                    <button type="submit" id="add-report-submit" class="primary-button" hidden>Add Report</button>
+                </div>
+            </form>
+        </dialog>
+
+        <nav class="mobile-bottom-nav" aria-label="Quick navigation">
+            <button type="button" class="mobile-bottom-nav-button" data-view="dashboard">
+                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21H3z"></path><path class="nav-icon-detail" d="M9 21v-7h6v7"></path></svg>
+                <small>Dashboard</small>
+            </button>
+            <button type="button" class="mobile-bottom-nav-button" data-view="previous-shifts">
+                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path class="nav-icon-detail" d="M7 3v4m10-4v4M3 10h18"></path></svg>
+                <small>Shifts</small>
+            </button>
+            <button type="button" class="mobile-bottom-nav-button" data-view="paystubs">
+                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z"></path><path class="nav-icon-detail" d="M9 8h6M9 12h6M9 16h4"></path></svg>
+                <small>Paystubs</small>
+            </button>
+            <button type="button" class="mobile-bottom-nav-button" data-view="settings">
+                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 3 5 0 .6 2.4 2 .8 2.1-1.2 2.5 4.3-1.8 1.7v2l1.8 1.7-2.5 4.3-2.1-1.2-2 .8-.6 2.4h-5l-.6-2.4-2-.8-2.1 1.2-2.5-4.3L4.1 13v-2L2.3 9.3l2.5-4.3 2.1 1.2 2-.8z"></path><circle class="nav-icon-detail" cx="12" cy="12" r="3"></circle></svg>
+                <small>Settings</small>
+            </button>
+        </nav>
+        </div>
+    </div>
+
+    <template id="shift-card-template">
+        <div class="shift-entry">
+        <button type="button" class="shift-summary" aria-haspopup="dialog">
+            <span class="shift-summary-main">
+                <strong class="summary-date"></strong>
+                <span class="summary-job"></span>
+                <span class="summary-tags">
+                    <span class="pill summary-meal"></span>
+                    <span class="pill summary-incomplete" hidden>Incomplete</span>
+                    <span class="summary-status" hidden></span>
+                </span>
+            </span>
+            <span class="shift-summary-metrics">
+                <span class="summary-metric"><small>Hours</small><strong class="summary-hours"></strong><span class="summary-hourly"></span></span>
+                <span class="summary-metric"><small>Sales</small><strong class="summary-sales"></strong><span class="summary-tip-percent"></span></span>
+            </span>
+            <span class="summary-primary"><span class="summary-primary-tip"><small>Net tips</small><strong class="summary-tips"></strong></span><span class="summary-chevron" aria-hidden="true">&#8250;</span></span>
+        </button>
+        <dialog class="history-filter-dialog shift-detail-dialog" aria-label="Shift details">
+        <article class="shift-card">
+            <div class="card-header">
+                <div>
+                    <p class="card-date"></p>
+                    <div class="card-title-row">
+                        <h3 class="card-title"><span class="card-job"></span></h3>
+                        <span class="pill card-meal"></span>
+                        <span class="pill card-incomplete" hidden>Incomplete</span>
+                    </div>
+                    <p class="card-missing-fields" hidden></p>
+                    <p class="card-report-status" hidden></p>
+                </div>
+                <div class="card-header-side">
+                    <button type="button" class="ghost-button close-shift-detail" aria-label="Close shift details">&times;</button>
+                </div>
+            </div>
+
+            <div class="card-body">
+            <div class="card-primary-metrics shift-card-summary">
+                <div class="card-stat card-stat-tips">
+                    <div class="card-stat-head">
+                        <span class="card-stat-label">Net tips</span>
+                        <strong class="card-tips"></strong>
+                    </div>
+                    <div class="card-substats" role="group" aria-label="Tips breakdown">
+                        <p><span>Card</span> <strong class="card-cc-tips"></strong></p>
+                        <p><span>Cash</span> <strong class="card-cash-tips"></strong></p>
+                        <p><span>Auto-grat.</span> <strong class="card-auto-gratuity"></strong></p>
+                        <p class="card-substat-divider"><span>Tipped out</span> <strong class="card-tips-paid-out"></strong></p>
+                        <p><span>Received</span> <strong class="card-tip-out-received"></strong></p>
+                    </div>
+                </div>
+                <div class="card-stat card-stat-hours">
+                    <div class="card-stat-head">
+                        <span class="card-stat-label">Hours</span>
+                        <strong class="card-hours"></strong>
+                    </div>
+                    <div class="card-substats" role="group" aria-label="Time clock">
+                        <p><span>In</span> <strong class="card-clock-in"></strong></p>
+                        <p><span>Out</span> <strong class="card-clock-out"></strong></p>
+                        <p><span>Break</span> <strong class="card-break"></strong></p>
+                    </div>
+                </div>
+                <div class="card-stat card-stat-sales">
+                    <div class="card-stat-head">
+                        <span class="card-stat-label">Sales</span>
+                        <strong class="card-sales"></strong>
+                    </div>
+                    <div class="card-substats" role="group" aria-label="Sales breakdown">
+                        <p><span>Beer/wine</span> <strong class="card-baw-sales"></strong></p>
+                        <p><span>Food</span> <strong class="card-food-sales"></strong></p>
+                        <p><span>Liquor</span> <strong class="card-liquor-sales"></strong></p>
+                        <p><span>NA bev</span> <strong class="card-na-bev-sales"></strong></p>
+                        <p class="card-substat-divider"><span>Additional</span> <strong class="card-additional-sales"></strong></p>
+                    </div>
+                </div>
+            </div>
+
+            <section class="card-flexible-reports" hidden>
+                <h4>Reports</h4>
+                <ul></ul>
+            </section>
+            <div class="card-notes"></div>
+            </div>
+
+            <div class="card-actions">
+                <button type="button" class="danger-button delete-shift">Delete</button>
+                <button type="button" class="primary-button edit-shift">Edit shift</button>
+            </div>
+        </article>
+        <nav class="shift-detail-nav" aria-label="Browse shifts">
+            <button type="button" class="secondary-button shift-nav-prev">&#8249; Previous</button>
+            <span class="shift-nav-count" aria-live="polite"></span>
+            <button type="button" class="secondary-button shift-nav-next">Next &#8250;</button>
+        </nav>
+        </dialog>
+        </div>
+    </template>
+
+    <template id="double-report-template">
+        <div class="double-report" role="group">
+            <label class="double-report-toggle">
+                <input type="checkbox" data-report-toggle>
+                <span data-report-label></span>
+                <span class="report-toggle-indicator" aria-hidden="true">✓</span>
+            </label>
+            <fieldset data-report-fields disabled>
+                <legend class="sr-only">Report details</legend>
+                <div class="report-details-grid">
+                    <section class="report-data-group" role="group" aria-label="Tips" data-role-capability="tipReport">
+                        <h4>Tips</h4>
+                        <div class="report-field-grid">
+                            <label class="field" data-role-capability="receivesTips"><span>CC tips</span><input type="number" min="0" step="0.01" value="0" data-report-field="ccTips"></label>
+                            <label class="field" data-role-capability="receivesTips"><span>Cash tips</span><input type="number" min="0" step="0.01" value="0" data-report-field="cashTips"></label>
+                            <label class="field" data-role-capability="receivesTips"><span>Auto-gratuity</span><input type="number" min="0" step="0.01" value="0" data-report-field="autoGratuity"></label>
+                            <label class="field" data-role-capability="tipsOut"><span>Tip out</span><input type="number" min="0" step="0.01" value="0" data-report-field="tipsPaidOut"></label>
+                            <label class="field" data-role-capability="receivesTipOut"><span>Tip out received</span><input type="number" min="0" step="0.01" value="0" data-report-field="tipOutReceived"></label>
+                        </div>
+                    </section>
+                    <section class="report-data-group" role="group" aria-label="Sales" data-role-capability="tracksSales">
+                        <h4>Sales</h4>
+                        <div class="report-field-grid">
+                                <label class="field"><span>Beer &amp; wine</span><input type="number" min="0" step="0.01" value="0" data-report-field="bawSales"></label>
+                                <label class="field"><span>Food</span><input type="number" min="0" step="0.01" value="0" data-report-field="foodSales"></label>
+                                <label class="field"><span>Liquor</span><input type="number" min="0" step="0.01" value="0" data-report-field="liquorSales"></label>
+                                <label class="field"><span>NA beverage</span><input type="number" min="0" step="0.01" value="0" data-report-field="naBevSales"></label>
+                                <label class="field"><span>Additional</span><input type="number" min="0" step="0.01" value="0" data-report-field="additionalSales"></label>
+                        </div>
+                    </section>
+                </div>
+            </fieldset>
+        </div>
+    </template>
+
+    <script src="assets/js/shift-math.js"></script>
+    <script src="assets/js/shift-validation.js"></script>
+    <script src="assets/js/dashboard-summary.js"></script>
+    <script src="assets/js/shift-history.js"></script>
+    <script src="assets/js/shift-form-history.js"></script>
+    <script src="assets/js/shift-normalization.js"></script>
+    <script src="assets/js/shift-record.js"></script>
+    <script src="assets/js/shift-report-serialization.js"></script>
+    <script src="assets/js/shift-report-steps.js"></script>
+    <script src="assets/js/shift-role-template.js"></script>
+    <script src="assets/js/shift-worked-periods.js"></script>
+    <script src="assets/js/shift-guided-position.js"></script>
+    <script src="assets/js/shift-entry-coordinator.js"></script>
+    <script src="assets/js/dashboard-coordinator.js"></script>
+    <script src="assets/js/shift-draft-conversion.js"></script>
+    <script src="assets/js/shift-presentation.js"></script>
+    <script src="assets/js/shift-csv.js"></script>
+    <script src="assets/js/workplaces.js"></script>
+    <script src="assets/js/backup.js"></script>
+    <script src="assets/js/settings.js"></script>
+    <script src="assets/js/app-data.js"></script>
+    <script src="assets/js/shift-domain.js"></script>
+    <script src="assets/js/shift-loading.js"></script>
+    <script src="assets/js/shift-draft-repository.js"></script>
+    <script src="assets/js/json-data-core.js"></script>
+    <script src="assets/js/storage/local-storage-core.js"></script>
+    <script src="assets/js/store-core.js"></script>
+    <script src="assets/js/shift-repository.js"></script>
+    <script src="assets/js/workplace-shift-linking.js"></script>
+    <script src="assets/js/app-version.js"></script>
+    <script src="assets/js/app-updates.js"></script>
+    <script src="assets/js/app-navigation.js"></script>
+    <script src="assets/js/script.js"></script>
+</body>
+
+</html>
