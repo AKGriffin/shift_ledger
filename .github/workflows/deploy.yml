@@ -5,12 +5,17 @@ on:
     branches:
       - production
       - main
+  pull_request:
+    branches:
+      - production
+      - main
+
+permissions:
+  contents: read
 
 jobs:
-  test-and-build:
+  test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     
     strategy:
       matrix:
@@ -31,6 +36,17 @@ jobs:
       
       - name: Run Node tests
         run: npm test
+
+  deploy:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/production' || github.ref == 'refs/heads/main')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
       - name: Prepare static site
         run: |
